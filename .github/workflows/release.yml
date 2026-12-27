@@ -1,0 +1,82 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag name (e.g. v0.2.1)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: settings-ui/package-lock.json
+
+      - name: Build Settings UI
+        working-directory: settings-ui
+        run: |
+          npm ci
+          npm run build
+
+      - name: Setup MSYS2 (MinGW64)
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc mingw-w64-x86_64-binutils
+
+      - name: Add MinGW64 to PATH
+        shell: pwsh
+        run: echo "C:\msys64\mingw64\bin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Setup Rust (GNU toolchain)
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable-x86_64-pc-windows-gnu
+
+      - name: Cache Rust build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run tests
+        run: cargo test
+
+      - name: Build setup installer
+        shell: pwsh
+        run: .\scripts\build-setup.ps1 -SkipUi
+
+      - name: Generate SHA256SUMS.txt
+        shell: pwsh
+        run: |
+          $setupPath = "dist\TaskbarWidgets-Setup.exe"
+          $hash = (Get-FileHash -Path $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          $content = "$hash  TaskbarWidgets-Setup.exe`n"
+          [System.IO.File]::WriteAllText((Join-Path (Get-Location) "dist\SHA256SUMS.txt"), $content, [System.Text.UTF8Encoding]::new($false))
+          Write-Host "SHA256: $hash"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag || github.ref_name }}
+          name: Taskbar Widgets ${{ inputs.tag || github.ref_name }}
+          generate_release_notes: true
+          make_latest: true
+          files: |
+            dist/TaskbarWidgets-Setup.exe
+            dist/SHA256SUMS.txt

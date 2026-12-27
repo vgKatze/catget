@@ -1,0 +1,19 @@
+# Rust build artifacts
+/target/
+**/*.rs.bk
+
+# Settings UI dependencies and build output
+settings-ui/node_modules/
+settings-ui/dist/
+
+# Local installer output and logs
+/dist/
+*.log
+
+# OS, IDE, and local environment files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.env
+.env.*
