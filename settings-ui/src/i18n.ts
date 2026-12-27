@@ -6,7 +6,7 @@ function p(lang: Language, en: string, tr: string): string {
 
 export function getStrings(lang: Language) {
   return {
-    appName: 'Taskbar Widgets',
+    appName: 'Catget',
     appSubtitle: p(lang, 'Live Desktop Companion', 'Masaüstü Görev Çubuğu Aracı'),
     liveStatus: p(lang, 'Rust Engine Active', 'Rust Motoru Aktif'),
     previewTitle: p(lang, 'LIVE TASKBAR PREVIEW', 'CANLI GÖREV ÇUBUĞU ÖNİZLEMESİ'),

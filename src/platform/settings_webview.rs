@@ -24,35 +24,45 @@ impl HasWindowHandle for HwndWrapper {
 }
 
 pub fn webview2_user_data_dir() -> PathBuf {
-    if let Some(proj) = ProjectDirs::from("", "", "taskbar-widgets") {
+    if let Some(proj) = ProjectDirs::from("", "", "catget") {
         let p = proj.data_local_dir().join("webview2");
         let _ = std::fs::create_dir_all(&p);
         return p;
     }
-    let fallback = std::env::temp_dir().join("taskbar-widgets-webview2");
+    let fallback = std::env::temp_dir().join("catget-webview2");
     let _ = std::fs::create_dir_all(&fallback);
     fallback
 }
 
-fn theme_bg_rgba(theme: ResolvedTheme) -> (u8, u8, u8, u8) {
+fn theme_bg_rgba(theme: ResolvedTheme, backdrop_supported: bool) -> (u8, u8, u8, u8) {
+    if backdrop_supported {
+        return (0, 0, 0, 0);
+    }
     match theme {
-        ResolvedTheme::Dark => (22, 22, 24, 255),     // #161618
-        ResolvedTheme::Light => (238, 240, 246, 255), // #EEF0F6
+        ResolvedTheme::Dark => (14, 17, 24, 255),     // #0E1118
+        ResolvedTheme::Light => (236, 240, 248, 255), // #ECF0F8
     }
 }
 
-fn prepare_settings_html(theme: ResolvedTheme, initial_state_json: &str) -> String {
-    let (theme_attr, bg_hex, scheme) = match theme {
-        ResolvedTheme::Dark => ("dark", "#161618", "dark"),
-        ResolvedTheme::Light => ("light", "#eef0f6", "light"),
+fn prepare_settings_html(
+    theme: ResolvedTheme,
+    backdrop_supported: bool,
+    initial_state_json: &str,
+) -> String {
+    let (theme_attr, bg_css, scheme) = match (theme, backdrop_supported) {
+        (ResolvedTheme::Dark, true) => ("dark", "transparent", "dark"),
+        (ResolvedTheme::Light, true) => ("light", "transparent", "light"),
+        (ResolvedTheme::Dark, false) => ("dark", "#0e1118", "dark"),
+        (ResolvedTheme::Light, false) => ("light", "#ecf0f8", "light"),
     };
+    let backdrop_attr = if backdrop_supported { "acrylic" } else { "solid" };
     let safe_json = initial_state_json.replace("</script", "<\\/script");
     let head_inject = format!(
-        r#"<style>html,body,#root{{background:{bg_hex};color-scheme:{scheme};margin:0;padding:0;}}</style><script>window.__TW_INITIAL_STATE__ = {safe_json};</script>"#
+        r#"<style>html,body,#root{{background:{bg_css};color-scheme:{scheme};margin:0;padding:0;}}</style><script>window.__TW_INITIAL_STATE__ = {safe_json};</script>"#
     );
     let html = SETTINGS_HTML.replace(
         r#"<html lang="en">"#,
-        &format!(r#"<html lang="en" data-theme="{theme_attr}">"#),
+        &format!(r#"<html lang="en" data-theme="{theme_attr}" data-backdrop="{backdrop_attr}">"#),
     );
     if let Some(pos) = html.find("</head>") {
         let mut out = String::with_capacity(html.len() + head_inject.len());
@@ -70,13 +80,20 @@ fn prepare_settings_html(theme: ResolvedTheme, initial_state_json: &str) -> Stri
 pub struct SettingsWebViewHost {
     pub hwnd: HWND,
     pub shown: bool,
+    pub backdrop_supported: bool,
     webview_visible: bool,
     webview: WebView,
     _web_context: WebContext,
 }
 
 impl SettingsWebViewHost {
-    pub fn open<F>(hwnd: HWND, theme: ResolvedTheme, initial_state_json: &str, on_ipc: F) -> Result<Self>
+    pub fn open<F>(
+        hwnd: HWND,
+        theme: ResolvedTheme,
+        backdrop_supported: bool,
+        initial_state_json: &str,
+        on_ipc: F,
+    ) -> Result<Self>
     where
         F: Fn(String) + 'static,
     {
@@ -84,11 +101,12 @@ impl SettingsWebViewHost {
         let data_dir = webview2_user_data_dir();
         let mut web_context = WebContext::new(Some(data_dir));
         let wrapper = HwndWrapper(hwnd);
-        let prepared_html = prepare_settings_html(theme, initial_state_json);
+        let prepared_html = prepare_settings_html(theme, backdrop_supported, initial_state_json);
 
         let webview = WebViewBuilder::with_web_context(&mut web_context)
             .with_html(prepared_html)
-            .with_background_color(theme_bg_rgba(theme))
+            .with_transparent(backdrop_supported)
+            .with_background_color(theme_bg_rgba(theme, backdrop_supported))
             .with_visible(false)
             .with_devtools(cfg!(debug_assertions))
             .with_hotkeys_zoom(false)
@@ -105,6 +123,7 @@ impl SettingsWebViewHost {
         Ok(Self {
             hwnd,
             shown: false,
+            backdrop_supported,
             webview_visible: false,
             webview,
             _web_context: web_context,
@@ -142,6 +161,8 @@ impl SettingsWebViewHost {
     }
 
     pub fn set_background_theme(&self, theme: ResolvedTheme) {
-        let _ = self.webview.set_background_color(theme_bg_rgba(theme));
+        let _ = self
+            .webview
+            .set_background_color(theme_bg_rgba(theme, self.backdrop_supported));
     }
 }

@@ -138,6 +138,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "catget"
+version = "0.4.0"
+dependencies = [
+ "anyhow",
+ "directories",
+ "raw-window-handle",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "toml",
+ "tracing",
+ "tracing-subscriber",
+ "windows",
+ "windows-core",
+ "wry",
+]
+
+[[package]]
 name = "cc"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2450,25 +2469,6 @@ name = "target-lexicon"
 version = "0.12.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61c41af27dd6d1e27b1b16b489db798443478cef1f06a660c96db617ba5de3b1"
-
-[[package]]
-name = "taskbar-widgets"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "directories",
- "raw-window-handle",
- "reqwest",
- "serde",
- "serde_json",
- "tokio",
- "toml",
- "tracing",
- "tracing-subscriber",
- "windows",
- "windows-core",
- "wry",
-]
 
 [[package]]
 name = "tempfile"

@@ -79,7 +79,7 @@ try {
     }
 
     Write-Host "Cargo.lock guncelleniyor..." -ForegroundColor Cyan
-    cargo check --bin taskbar-widgets
+    cargo check --bin catget
     if ($LASTEXITCODE -ne 0) {
         throw "cargo check basarisiz oldu."
     }
@@ -118,15 +118,15 @@ try {
     if ($LocalBuild) {
         Write-Host "Yerel kurulum paketi derleniyor..." -ForegroundColor Cyan
         & (Join-Path $ProjectRoot "scripts\build-setup.ps1") -SkipUi
-        $setupPath = Join-Path $ProjectRoot "dist\TaskbarWidgets-Setup.exe"
+        $setupPath = Join-Path $ProjectRoot "dist\Catget-Setup.exe"
         $hash = (Get-FileHash -Path $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
         $sumsPath = Join-Path $ProjectRoot "dist\SHA256SUMS.txt"
-        [System.IO.File]::WriteAllText($sumsPath, "$hash  TaskbarWidgets-Setup.exe`n", [System.Text.UTF8Encoding]::new($false))
+        [System.IO.File]::WriteAllText($sumsPath, "$hash  Catget-Setup.exe`n", [System.Text.UTF8Encoding]::new($false))
 
         $ghArgs = @(
             "release", "create", $Tag,
             $setupPath, $sumsPath,
-            "--title", "Taskbar Widgets $Tag",
+            "--title", "Catget $Tag",
             "--latest"
         )
         if (-not [string]::IsNullOrWhiteSpace($Notes)) {

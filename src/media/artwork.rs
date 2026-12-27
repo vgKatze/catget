@@ -419,7 +419,7 @@ pub fn spawn_artwork_service(
     rt_handle.spawn(async move {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(8))
-            .user_agent("taskbar-widgets/0.1")
+            .user_agent("catget/0.3")
             .build()
             .ok();
 

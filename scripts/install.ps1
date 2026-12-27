@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Programs\TaskbarWidgets"),
+    [string]$InstallDir = (Join-Path $env:LOCALAPPDATA "Programs\Catget"),
     [switch]$EnableStartup,
     [switch]$DesktopShortcut,
     [switch]$LaunchAfterInstall
@@ -9,7 +9,7 @@ param(
 $ErrorActionPreference = "Stop"
 
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
-$SetupExe = Join-Path $ProjectRoot "dist\TaskbarWidgets-Setup.exe"
+$SetupExe = Join-Path $ProjectRoot "dist\Catget-Setup.exe"
 
 if (-not (Test-Path $SetupExe)) {
     Write-Host "Setup executable not found; building via scripts\build-setup.ps1..." -ForegroundColor Cyan
@@ -38,10 +38,10 @@ if ($needsAdmin -and -not $isAdmin) {
         throw "Setup exited with code $($p.ExitCode)"
     }
 }
-Write-Host "Installed Taskbar Widgets to $InstallDir" -ForegroundColor Green
+Write-Host "Installed Catget to $InstallDir" -ForegroundColor Green
 
 if ($LaunchAfterInstall) {
-    $DestExe = Join-Path $InstallDir "taskbar-widgets.exe"
+    $DestExe = Join-Path $InstallDir "catget.exe"
     Start-Process -FilePath $DestExe -ArgumentList "--startup" -WorkingDirectory $InstallDir
-    Write-Host "Launched Taskbar Widgets." -ForegroundColor Green
+    Write-Host "Launched Catget." -ForegroundColor Green
 }

@@ -130,7 +130,7 @@ pub fn spawn_weather_service(
     rt_handle.spawn(async move {
         let client = match reqwest::Client::builder()
             .timeout(Duration::from_secs(12))
-            .user_agent("taskbar-widgets/0.1 (Windows desktop weather widget)")
+            .user_agent("catget/0.3 (Windows desktop weather widget)")
             .build()
         {
             Ok(c) => c,

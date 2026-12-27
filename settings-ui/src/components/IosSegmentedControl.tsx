@@ -1,5 +1,6 @@
 import { motion } from 'motion/react';
 import { useId } from 'react';
+import { SPRINGS } from '../lib/motion';
 
 export interface SegmentOption<T extends string> {
   value: T;
@@ -55,12 +56,7 @@ export function IosSegmentedControl<T extends string>({
             {selected && (
               <motion.span
                 layoutId={pillId}
-                transition={{
-                  type: 'spring',
-                  stiffness: 520,
-                  damping: 36,
-                  mass: 0.72,
-                }}
+                transition={SPRINGS.snappy}
                 className="absolute inset-0 -z-10 rounded-[8px]"
                 style={{
                   background: 'var(--bg-segmented-active)',

@@ -1,4 +1,5 @@
 import { motion } from 'motion/react';
+import { SPRINGS } from '../lib/motion';
 
 interface IosSwitchProps {
   checked: boolean;
@@ -35,12 +36,7 @@ export function IosSwitch({
     >
       <motion.span
         layout
-        transition={{
-          type: 'spring',
-          stiffness: 560,
-          damping: 32,
-          mass: 0.75,
-        }}
+        transition={SPRINGS.toggle}
         className="block rounded-full bg-white"
         style={{
           width: 24,

@@ -14,6 +14,24 @@ pub fn ease_in_cubic(t: f32) -> f32 {
     t.powi(3)
 }
 
+/// Smooth Hermite interpolation (`manim` smooth rate function): zero derivative at 0 and 1.
+#[allow(dead_code)]
+pub fn smooth_step(t: f32) -> f32 {
+    let x = t.clamp(0.0, 1.0);
+    x * x * (3.0 - 2.0 * x)
+}
+
+/// Symmetric pulse (`0 -> 1 -> 0`) modeled on `manim` `there_and_back` for micro-glow pulses.
+#[allow(dead_code)]
+pub fn there_and_back(t: f32) -> f32 {
+    let x = t.clamp(0.0, 1.0);
+    if x < 0.5 {
+        smooth_step(x * 2.0)
+    } else {
+        smooth_step((1.0 - x) * 2.0)
+    }
+}
+
 /// Linearly interpolates two D2D colors, clamping `t` and every output channel to `[0.0, 1.0]`.
 pub fn lerp_color(a: D2D1_COLOR_F, b: D2D1_COLOR_F, t: f32) -> D2D1_COLOR_F {
     let t = t.clamp(0.0, 1.0);
@@ -262,6 +280,13 @@ impl SpringValue {
             return;
         }
         self.target = target;
+    }
+
+    /// Velocity-preserving retarget with an optional tactile impulse (`ola`-style fluid handoff).
+    #[allow(dead_code)]
+    pub fn retarget_with_impulse(&mut self, target: f32, impulse: f32) {
+        self.set_target(target);
+        self.velocity += impulse;
     }
 
     pub fn impulse(&mut self, dv: f32) {
@@ -1141,5 +1166,25 @@ mod tests {
             (end_x - 1.0).abs() < 0.015,
             "expected popup spring settled near 1.0 at 0.54s, got {end_x}"
         );
+    }
+
+    #[test]
+    fn manim_rate_functions_and_ola_retarget_behave_smoothly() {
+        assert_eq!(smooth_step(-0.5), 0.0);
+        assert_eq!(smooth_step(0.0), 0.0);
+        assert!((smooth_step(0.5) - 0.5).abs() < 1e-5);
+        assert_eq!(smooth_step(1.0), 1.0);
+        assert_eq!(smooth_step(1.5), 1.0);
+
+        assert_eq!(there_and_back(0.0), 0.0);
+        assert!((there_and_back(0.5) - 1.0).abs() < 1e-5);
+        assert_eq!(there_and_back(1.0), 0.0);
+
+        let mut sp = SpringValue::new(0.0, SpringConfig::snappy());
+        sp.retarget_with_impulse(1.0, 2.0);
+        assert_eq!(sp.target, 1.0);
+        assert!((sp.velocity - 2.0).abs() < 1e-5);
+        sp.step(0.016);
+        assert!(sp.value > 0.0);
     }
 }

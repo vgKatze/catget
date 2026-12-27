@@ -48,7 +48,6 @@ export function GeneralTab({
       <GroupedSection title={t.sections.appearance}>
         <SettingRow
           label={t.labels.language}
-          description={t.labels.languageDesc}
           control={
             <IosSegmentedControl<Language>
               layoutGroup="general-lang"
@@ -64,7 +63,6 @@ export function GeneralTab({
         <SettingRow
           divider
           label={t.labels.theme}
-          description={t.labels.themeDesc}
           control={
             <IosSegmentedControl<ThemeMode>
               layoutGroup="general-theme"
@@ -83,7 +81,6 @@ export function GeneralTab({
       <GroupedSection title={t.sections.behavior}>
         <SettingRow
           label={t.labels.moveMode}
-          description={t.labels.moveModeDesc}
           control={
             <>
               <button type="button" onClick={onResetLayout} className="ios-button">
@@ -102,7 +99,6 @@ export function GeneralTab({
         <SettingRow
           divider
           label={t.labels.startup}
-          description={t.labels.startupDesc}
           control={
             <IosSwitch
               checked={config.general.start_with_windows}
@@ -115,13 +111,11 @@ export function GeneralTab({
 
       <AdvancedDisclosure
         title={t.sections.advanced}
-        subtitle={t.sections.advancedGeneralSub}
         open={advancedOpen}
         onToggle={onToggleAdvanced}
       >
         <SettingRow
           label={t.labels.monitor}
-          description={t.labels.monitorDesc}
           control={
             <IosSegmentedControl<string>
               layoutGroup="general-monitor"
@@ -151,15 +145,6 @@ export function GeneralTab({
         <RowDivider />
         <SettingRow
           label={isTr ? 'Özel Widget Ayarları' : 'Custom Widget Settings'}
-          description={
-            allAdvancedDefault
-              ? isTr
-                ? 'Normal ayarlar aktif'
-                : 'Default settings active'
-              : isTr
-                ? 'Özel ayarlar aktif'
-                : 'Custom settings active'
-          }
           control={
             <button
               type="button"

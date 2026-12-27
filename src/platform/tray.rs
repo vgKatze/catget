@@ -49,7 +49,7 @@ impl TrayIcon {
 
     fn build_nid(&self) -> NOTIFYICONDATAW {
         let mut tip = [0u16; 128];
-        let label: Vec<u16> = "Taskbar Widgets".encode_utf16().collect();
+        let label: Vec<u16> = "Catget".encode_utf16().collect();
         let copy_len = label.len().min(tip.len() - 1);
         tip[..copy_len].copy_from_slice(&label[..copy_len]);
 
@@ -99,8 +99,8 @@ impl Drop for TrayIcon {
     }
 }
 
-/// Generates a crisp 32x32 ARGB in-memory icon: rounded Fluent slate-blue badge
-/// with a warm amber weather sun dot and 3 cyan audio equalizer bars.
+/// Generates a crisp 32x32 ARGB in-memory Catget icon: minimalist organic obsidian-plum
+/// black cat silhouette on a rose-blush Liquid Glass squircle (2x2 supersampled).
 fn create_procedural_tray_icon() -> Result<HICON> {
     const SIZE: i32 = 32;
     let bmi = BITMAPINFO {
@@ -128,64 +128,116 @@ fn create_procedural_tray_icon() -> Result<HICON> {
     let pixels =
         unsafe { std::slice::from_raw_parts_mut(bits_ptr as *mut u32, (SIZE * SIZE) as usize) };
 
+    let smin = |a: f32, b: f32, k: f32| -> f32 {
+        let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
+        b * (1.0 - h) + a * h - k * h * (1.0 - h)
+    };
+    let sd_ellipse = |px: f32, py: f32, cx: f32, cy: f32, rx: f32, ry: f32| -> f32 {
+        let nx = (px - cx) / rx;
+        let ny = (py - cy) / ry;
+        (nx.hypot(ny) - 1.0) * rx.min(ry)
+    };
+    let sd_rot_capsule = |px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32, ra: f32, rb: f32| -> f32 {
+        let pax = px - ax;
+        let pay = py - ay;
+        let bax = bx - ax;
+        let bay = by - ay;
+        let h = ((pax * bax + pay * bay) / (bax * bax + bay * bay)).clamp(0.0, 1.0);
+        let r = ra + (rb - ra) * h;
+        (pax - bax * h).hypot(pay - bay * h) - r
+    };
+
     for y in 0..SIZE {
         for x in 0..SIZE {
-            let fx = x as f32 + 0.5;
-            let fy = y as f32 + 0.5;
-            // Rounded square SDF centered at (16, 16), half-size 14, corner radius 6.5.
-            let qx = (fx - 16.0).abs() - 7.5;
-            let qy = (fy - 16.0).abs() - 7.5;
-            let dist = (qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0)) - 6.5;
+            let mut ar = 0.0f32;
+            let mut ag = 0.0f32;
+            let mut ab = 0.0f32;
+            let mut aa_sum = 0.0f32;
+            for sy in 0..2 {
+                for sx in 0..2 {
+                    let fx = x as f32 + (sx as f32 + 0.5) * 0.5;
+                    let fy = y as f32 + (sy as f32 + 0.5) * 0.5;
+                    let qx = (fx - 16.0).abs() - 7.2;
+                    let qy = (fy - 16.0).abs() - 7.2;
+                    let bg_d = (qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0)) - 7.0;
+                    if bg_d > 0.65 {
+                        continue;
+                    }
+                    let edge_a = ((0.65 - bg_d) / 0.95).clamp(0.0, 1.0);
 
-            if dist > 0.8 {
-                pixels[(y * SIZE + x) as usize] = 0;
-                continue;
+                    let gt = ((fx * 0.42 + fy * 0.78) / 36.0).clamp(0.0, 1.0);
+                    let (mut r, mut g, mut b) = if gt < 0.5 {
+                        let u = gt * 2.0;
+                        (
+                            0.980 + (0.949 - 0.980) * u,
+                            0.831 + (0.655 - 0.831) * u,
+                            0.875 + (0.753 - 0.875) * u,
+                        )
+                    } else {
+                        let u = (gt - 0.5) * 2.0;
+                        (
+                            0.949 + (0.847 - 0.949) * u,
+                            0.655 + (0.478 - 0.655) * u,
+                            0.753 + (0.620 - 0.753) * u,
+                        )
+                    };
+
+                    let bloom_d = ((fx - 15.2) / 13.5).hypot((fy - 11.8) / 12.0);
+                    let bloom_a = ((1.0 - bloom_d).clamp(0.0, 1.0)).powi(2) * 0.34;
+                    r = r * (1.0 - bloom_a) + 1.0 * bloom_a;
+                    g = g * (1.0 - bloom_a) + 0.941 * bloom_a;
+                    b = b * (1.0 - bloom_a) + 0.961 * bloom_a;
+
+                    let mx = (fx - 16.0).abs();
+                    let head_d = sd_ellipse(mx, fy, 0.0, 17.5, 8.6, 7.1);
+                    let cheek_d = sd_ellipse(mx, fy, 3.6, 18.8, 5.6, 4.9);
+                    let ear_d = sd_rot_capsule(mx, fy, 5.3, 13.8, 8.0, 6.8, 3.3, 1.15);
+                    let neck_d = sd_ellipse(mx, fy, 0.0, 27.6, 10.6, 6.6);
+                    let mut cat_d = smin(head_d, cheek_d, 2.2);
+                    cat_d = smin(cat_d, ear_d, 2.1);
+                    cat_d = smin(cat_d, neck_d, 2.6);
+
+                    if cat_d < 0.65 {
+                        let ca = ((0.65 - cat_d) / 0.95).clamp(0.0, 1.0);
+                        let rim = (1.0 - (fy / 26.0).clamp(0.0, 1.0)) * 0.04;
+                        r = r * (1.0 - ca) + (0.078 + rim * 1.2) * ca;
+                        g = g * (1.0 - ca) + (0.071 + rim * 0.6) * ca;
+                        b = b * (1.0 - ca) + (0.106 + rim * 0.9) * ca;
+                    }
+
+                    // Warm pearl almond eyes
+                    let ex = mx - 3.3;
+                    let ey = fy - 17.6;
+                    let rx = ex * 0.978 - ey * 0.208;
+                    let ry = ex * 0.208 + ey * 0.978;
+                    let eye_d = sd_ellipse(rx, ry, 0.0, 0.0, 1.55, 1.02);
+                    if eye_d < 0.6 {
+                        let ea = ((0.6 - eye_d) / 0.85).clamp(0.0, 1.0);
+                        r = r * (1.0 - ea) + 1.0 * ea;
+                        g = g * (1.0 - ea) + 0.957 * ea;
+                        b = b * (1.0 - ea) + 0.969 * ea;
+                    }
+
+                    // Specular rim
+                    if bg_d > -1.05 {
+                        let top_bias = (1.0 - (fy / 32.0).clamp(0.0, 1.0)) * 0.45 + 0.55;
+                        let ba = ((bg_d + 1.05) / 1.05).clamp(0.0, 1.0) * 0.42 * top_bias;
+                        r = r * (1.0 - ba) + 1.0 * ba;
+                        g = g * (1.0 - ba) + 0.961 * ba;
+                        b = b * (1.0 - ba) + 0.973 * ba;
+                    }
+
+                    ar += r * edge_a;
+                    ag += g * edge_a;
+                    ab += b * edge_a;
+                    aa_sum += edge_a;
+                }
             }
-            let edge_a = (0.8 - dist).clamp(0.0, 1.0);
-
-            // Subtle vertical Fluent blue-slate gradient background.
-            let t = fy / SIZE as f32;
-            let mut r = 0.12 + 0.04 * (1.0 - t);
-            let mut g = 0.25 + 0.22 * (1.0 - t);
-            let mut b = 0.50 + 0.30 * (1.0 - t);
-
-            // Warm sun dot (top-left).
-            let sun_d = (fx - 11.2).hypot(fy - 11.5);
-            if sun_d < 5.0 {
-                let s_a = (5.0 - sun_d).clamp(0.0, 1.0);
-                r = r * (1.0 - s_a) + 1.0 * s_a;
-                g = g * (1.0 - s_a) + 0.80 * s_a;
-                b = b * (1.0 - s_a) + 0.24 * s_a;
-            }
-
-            // Three crisp pill-rounded white music bars (bottom-right) using capsule SDF.
-            let capsule_d = |px: f32, py: f32, cx: f32, y0: f32, y1: f32, rad: f32| -> f32 {
-                let cy = py.clamp(y0, y1);
-                (px - cx).hypot(py - cy) - rad
-            };
-            let b1 = capsule_d(fx, fy, 17.2, 17.4, 22.8, 1.35);
-            let b2 = capsule_d(fx, fy, 21.1, 13.6, 22.8, 1.35);
-            let b3 = capsule_d(fx, fy, 25.0, 18.8, 22.8, 1.35);
-            let bar_d = b1.min(b2).min(b3);
-            if bar_d < 0.75 {
-                let ba = (0.75 - bar_d).clamp(0.0, 1.0);
-                r = r * (1.0 - ba) + 0.96 * ba;
-                g = g * (1.0 - ba) + 0.98 * ba;
-                b = b * (1.0 - ba) + 1.0 * ba;
-            }
-
-            // Subtle crisp border highlight.
-            if dist > -0.9 {
-                let border_a = (dist + 0.9).clamp(0.0, 1.0) * 0.32;
-                r = r * (1.0 - border_a) + 1.0 * border_a;
-                g = g * (1.0 - border_a) + 1.0 * border_a;
-                b = b * (1.0 - border_a) + 1.0 * border_a;
-            }
-
-            let a8 = (edge_a * 255.0).round() as u32;
-            let r8 = (r * edge_a * 255.0).round() as u32;
-            let g8 = (g * edge_a * 255.0).round() as u32;
-            let b8 = (b * edge_a * 255.0).round() as u32;
+            let a = (aa_sum * 0.25).clamp(0.0, 1.0);
+            let a8 = (a * 255.0).round() as u32;
+            let r8 = ((ar * 0.25).clamp(0.0, 1.0) * 255.0).round() as u32;
+            let g8 = ((ag * 0.25).clamp(0.0, 1.0) * 255.0).round() as u32;
+            let b8 = ((ab * 0.25).clamp(0.0, 1.0) * 255.0).round() as u32;
             pixels[(y * SIZE + x) as usize] = (a8 << 24) | (r8 << 16) | (g8 << 8) | b8;
         }
     }

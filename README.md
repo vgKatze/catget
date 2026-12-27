@@ -1,8 +1,8 @@
-# Taskbar Widgets
+# Catget
 
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
 ![Version](https://img.shields.io/badge/Version-v0.3.0-22C55E)
-[![Download](https://img.shields.io/badge/Download-Latest%20Release-blue)](../../releases/latest)
+[![Download](https://img.shields.io/badge/Download-Latest%20Release-blue)](https://github.com/vgKatze/catget/releases/latest)
 
 **Lightweight weather and live synced-lyrics music widgets built right into your Windows 10 & 11 taskbar.**
 
@@ -39,7 +39,7 @@
 
 ## Installation
 
-1. Download **`TaskbarWidgets-Setup.exe`** from the **[Releases](../../releases/latest)** page.
+1. Download **`Catget-Setup.exe`** from the **[Releases](https://github.com/vgKatze/catget/releases/latest)** page.
 2. Run the installer:
    - **No administrator privileges required.**
    - Automatically adds a Start Menu shortcut and registers with Windows **Settings → Apps**.
@@ -52,15 +52,15 @@
 
 Your settings and preferences are preserved across updates.
 
-- **Automatic Check:** Taskbar Widgets checks for new versions on GitHub automatically at launch and lets you know when an update is available. You can also check manually from the **About** tab in Settings.
-- **Manual Update:** Download and run the latest **`TaskbarWidgets-Setup.exe`** from the **[Releases](../../releases/latest)** page—it safely closes the running app and installs the update in place.
+- **Automatic Check:** Catget checks for new versions on GitHub automatically at launch and lets you know when an update is available. You can also check manually from the **About** tab in Settings.
+- **Manual Update:** Download and run the latest **`Catget-Setup.exe`** from the **[Releases](https://github.com/vgKatze/catget/releases/latest)** page—it safely closes the running app and installs the update in place.
 
 ---
 
 ## Uninstalling
 
 1. Open Windows **Settings → Apps → Installed apps** (or **Apps & features** on Windows 10).
-2. Find **Taskbar Widgets** and click **Uninstall**.
+2. Find **Catget** and click **Uninstall**.
 
 ---
 
@@ -81,4 +81,4 @@ Your settings and preferences are preserved across updates.
 
 - **Local settings only:** All preferences are stored locally on your device.
 - **Location used strictly for weather:** If you enable auto-location, your location is only used to fetch your local weather forecast.
-- **No tracking or analytics:** Taskbar Widgets does not collect telemetry, usage analytics, or personal data.
+- **No tracking or analytics:** Catget does not collect telemetry, usage analytics, or personal data.

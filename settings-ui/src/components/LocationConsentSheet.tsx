@@ -1,6 +1,7 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { ShieldCheck } from 'lucide-react';
 import { useEffect } from 'react';
+import { SPRINGS } from '../lib/motion';
 
 interface LocationConsentSheetProps {
   open: boolean;
@@ -48,16 +49,15 @@ export function LocationConsentSheet({
         >
           <motion.div
             key="consent-sheet"
-            initial={{ opacity: 0, scale: 0.93, y: 12 }}
+            initial={{ opacity: 0, scale: 0.92, y: 12 }}
             animate={{ opacity: 1, scale: 1, y: 0 }}
             exit={{ opacity: 0, scale: 0.95, y: 8 }}
-            transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+            transition={SPRINGS.popupOpen}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-[390px] rounded-[22px] p-6 text-center"
+            className="glass-panel w-full max-w-[390px] rounded-[22px] p-6 text-center"
             style={{
               background: 'var(--bg-elevated)',
-              border: '1px solid var(--border-card)',
-              boxShadow: 'var(--glass-rim), var(--shadow-sheet)',
+              boxShadow: 'var(--shadow-sheet)',
             }}
           >
             <div

@@ -18,8 +18,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-pub const HOST_CLASS_NAME: PCWSTR = w!("TaskbarWidgets.HostWindow");
-pub const WIDGET_CLASS_NAME: PCWSTR = w!("TaskbarWidgets.WidgetWindow");
+pub const HOST_CLASS_NAME: PCWSTR = w!("Catget.HostWindow");
+pub const WIDGET_CLASS_NAME: PCWSTR = w!("Catget.WidgetWindow");
 
 pub const CMD_OPEN_CONFIG: usize = 1001;
 pub const CMD_RELOAD_CONFIG: usize = 1002;
@@ -40,7 +40,7 @@ pub fn register_host_class(wnd_proc: WNDPROC) -> Result<()> {
     };
     let atom = unsafe { RegisterClassW(&wc) };
     if atom == 0 {
-        return Err(anyhow!("RegisterClassW failed for TaskbarWidgets.HostWindow"));
+        return Err(anyhow!("RegisterClassW failed for Catget.HostWindow"));
     }
     Ok(())
 }
@@ -53,7 +53,7 @@ pub fn create_host_window() -> Result<HWND> {
         CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             HOST_CLASS_NAME,
-            w!("TaskbarWidgets Host"),
+            w!("Catget Host"),
             WS_POPUP,
             0,
             0,
@@ -82,7 +82,7 @@ pub fn register_widget_class(wnd_proc: WNDPROC) -> Result<()> {
     };
     let atom = unsafe { RegisterClassW(&wc) };
     if atom == 0 {
-        return Err(anyhow!("RegisterClassW failed for TaskbarWidgets.WidgetWindow"));
+        return Err(anyhow!("RegisterClassW failed for Catget.WidgetWindow"));
     }
     Ok(())
 }

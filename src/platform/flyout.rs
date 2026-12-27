@@ -19,7 +19,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-pub const FLYOUT_CLASS_NAME: PCWSTR = w!("TaskbarWidgets.FlyoutWindow");
+pub const FLYOUT_CLASS_NAME: PCWSTR = w!("Catget.FlyoutWindow");
 
 pub const FLYOUT_CORNER_RADIUS: f32 = 18.0;
 pub const FLYOUT_SHADOW_PAD_DIP: f32 = 20.0;
@@ -99,7 +99,7 @@ pub fn register_flyout_class(wnd_proc: WNDPROC) -> Result<()> {
     };
     let atom = unsafe { RegisterClassW(&wc) };
     if atom == 0 {
-        return Err(anyhow!("RegisterClassW failed for TaskbarWidgets.FlyoutWindow"));
+        return Err(anyhow!("RegisterClassW failed for Catget.FlyoutWindow"));
     }
     Ok(())
 }

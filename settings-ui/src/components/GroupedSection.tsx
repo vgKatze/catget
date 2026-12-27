@@ -1,25 +1,37 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { ChevronDown, SlidersHorizontal } from 'lucide-react';
 import type { ReactNode } from 'react';
+import { SPRINGS } from '../lib/motion';
+import { GlassSurface } from './GlassSurface';
 
 interface GroupedSectionProps {
   title?: string;
+  action?: ReactNode;
   footer?: string;
   children: ReactNode;
 }
 
-export function GroupedSection({ title, footer, children }: GroupedSectionProps) {
+export function GroupedSection({ title, action, footer, children }: GroupedSectionProps) {
   return (
     <section className="flex flex-col gap-1.5">
-      {title && (
-        <h3
-          className="m-0 px-3.5 text-[11px] font-semibold tracking-[0.06em] uppercase"
-          style={{ color: 'var(--text-secondary)' }}
-        >
-          {title}
-        </h3>
+      {(title || action) && (
+        <div className="flex items-center justify-between gap-2 px-3.5">
+          {title ? (
+            <h3
+              className="m-0 text-[10.5px] font-semibold tracking-[0.07em] uppercase"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {title}
+            </h3>
+          ) : (
+            <span />
+          )}
+          {action && <div className="flex shrink-0 items-center">{action}</div>}
+        </div>
       )}
-      <div className="ios-card overflow-visible">{children}</div>
+      <GlassSurface interactiveGlow className="overflow-visible">
+        {children}
+      </GlassSurface>
       {footer && (
         <p
           className="m-0 px-3.5 text-[11.5px] leading-relaxed"
@@ -46,7 +58,11 @@ export function SettingRow({
   divider = false,
 }: SettingRowProps) {
   return (
-    <div className="relative flex min-h-[54px] items-center justify-between gap-4 px-4 py-2.5">
+    <div
+      className={`relative flex items-center justify-between gap-4 px-4 ${
+        description ? 'min-h-[54px] py-2.5' : 'min-h-[46px] py-2'
+      }`}
+    >
       {divider && (
         <div
           className="pointer-events-none absolute top-0 right-4 left-4 h-[1px]"
@@ -89,7 +105,7 @@ export function RowDivider({ inset = true }: RowDividerProps) {
 
 interface AdvancedDisclosureProps {
   title: string;
-  subtitle: string;
+  subtitle?: string;
   open: boolean;
   onToggle: () => void;
   children: ReactNode;
@@ -103,35 +119,36 @@ export function AdvancedDisclosure({
   children,
 }: AdvancedDisclosureProps) {
   return (
-    <div className="ios-card overflow-hidden">
+    <GlassSurface interactiveGlow className="overflow-hidden">
       <button
         type="button"
         onClick={onToggle}
         aria-expanded={open}
         className="flex w-full cursor-pointer items-center justify-between gap-3 border-0 bg-transparent px-4 py-3 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
-        style={{
-          color: 'var(--text-primary)',
-        }}
+        style={{ color: 'var(--text-primary)' }}
       >
         <div className="flex items-center gap-3">
           <div
-            className="flex h-6 w-6 items-center justify-center"
+            className="flex h-7 w-7 items-center justify-center rounded-[9px]"
             style={{
+              background: 'var(--bg-input)',
               color: 'var(--text-secondary)',
             }}
           >
-            <SlidersHorizontal size={15} strokeWidth={1.9} />
+            <SlidersHorizontal size={14.5} strokeWidth={1.95} />
           </div>
           <div>
             <div className="text-[13.5px] font-semibold">{title}</div>
-            <div className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
-              {subtitle}
-            </div>
+            {subtitle && (
+              <div className="text-[11.5px]" style={{ color: 'var(--text-secondary)' }}>
+                {subtitle}
+              </div>
+            )}
           </div>
         </div>
         <motion.span
           animate={{ rotate: open ? 180 : 0 }}
-          transition={{ type: 'spring', stiffness: 460, damping: 32 }}
+          transition={SPRINGS.snappy}
           className="flex items-center justify-center"
           style={{ color: 'var(--text-tertiary)' }}
         >
@@ -147,8 +164,8 @@ export function AdvancedDisclosure({
             animate={{ height: 'auto', opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
             transition={{
-              height: { type: 'spring', stiffness: 420, damping: 36 },
-              opacity: { duration: 0.18 },
+              height: SPRINGS.gentle,
+              opacity: { duration: 0.16 },
             }}
             style={{ overflow: 'hidden' }}
           >
@@ -157,6 +174,6 @@ export function AdvancedDisclosure({
           </motion.div>
         )}
       </AnimatePresence>
-    </div>
+    </GlassSurface>
   );
 }

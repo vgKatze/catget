@@ -5,12 +5,14 @@ use std::mem::size_of;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
-    DWMWCP_ROUND,
+    DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_MAINWINDOW,
+    DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
 use windows::Win32::Graphics::Gdi::{
     CreateSolidBrush, DeleteObject, FillRect, HBRUSH, HDC,
 };
+use windows::Win32::UI::Controls::MARGINS;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
 use windows::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
@@ -24,11 +26,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_OVERLAPPED, WS_SYSMENU, WS_THICKFRAME,
 };
 
-pub const SETTINGS_CLASS_NAME: PCWSTR = w!("TaskbarWidgets.SettingsWindow");
-pub const SETTINGS_W_DIP: f32 = 840.0;
-pub const SETTINGS_H_DIP: f32 = 640.0;
-pub const SETTINGS_MIN_W_DIP: f32 = 700.0;
-pub const SETTINGS_MIN_H_DIP: f32 = 520.0;
+pub const SETTINGS_CLASS_NAME: PCWSTR = w!("Catget.SettingsWindow");
+pub const SETTINGS_W_DIP: f32 = 880.0;
+pub const SETTINGS_H_DIP: f32 = 660.0;
+pub const SETTINGS_MIN_W_DIP: f32 = 740.0;
+pub const SETTINGS_MIN_H_DIP: f32 = 540.0;
 
 pub const SETTINGS_WINDOW_STYLE: windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE =
     windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(
@@ -64,7 +66,7 @@ pub fn register_settings_class(wnd_proc: WNDPROC) -> Result<()> {
     let atom = unsafe { RegisterClassW(&wc) };
     if atom == 0 {
         return Err(anyhow!(
-            "RegisterClassW failed for TaskbarWidgets.SettingsWindow"
+            "RegisterClassW failed for Catget.SettingsWindow"
         ));
     }
     Ok(())
@@ -116,8 +118,9 @@ pub fn get_client_size(hwnd: HWND) -> (u32, u32) {
     }
 }
 
-/// Applies Win11 rounded corners and dark/light titlebar matching the resolved theme.
-pub fn apply_settings_titlebar_theme(hwnd: HWND, theme: ResolvedTheme) {
+/// Applies Win11 rounded corners, dark/light titlebar, and Desktop Acrylic/Mica backdrop.
+/// Returns `true` when live translucent backdrop is supported (Win11 22H2+).
+pub fn apply_settings_titlebar_theme(hwnd: HWND, theme: ResolvedTheme) -> bool {
     unsafe {
         let dark: i32 = match theme {
             ResolvedTheme::Dark => 1,
@@ -137,20 +140,53 @@ pub fn apply_settings_titlebar_theme(hwnd: HWND, theme: ResolvedTheme) {
             &corner as *const _ as *const _,
             size_of::<i32>() as u32,
         );
+
+        let margins = MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+
+        // Prefer Desktop Acrylic (matches widget flyouts' live frosted blur), fall back to Mica.
+        let acrylic = DWMSBT_TRANSIENTWINDOW;
+        if DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            &acrylic as *const _ as *const _,
+            size_of::<i32>() as u32,
+        )
+        .is_ok()
+        {
+            return true;
+        }
+        let mica = DWMSBT_MAINWINDOW;
+        DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            &mica as *const _ as *const _,
+            size_of::<i32>() as u32,
+        )
+        .is_ok()
     }
 }
 
-/// Paints a matching solid dark/light frame during `WM_ERASEBKGND` so WebView2
-/// never shows a jarring white flash while opening or resizing.
-pub fn paint_settings_bg(hwnd: HWND, hdc: HDC, theme: ResolvedTheme) {
+/// Paints a matching frame during `WM_ERASEBKGND` so WebView2 never flashes white.
+/// When live Acrylic/Mica is active, pure black clears to alpha 0 glass sheet.
+pub fn paint_settings_bg(hwnd: HWND, hdc: HDC, theme: ResolvedTheme, backdrop_supported: bool) {
     let mut rc = RECT::default();
     if unsafe { GetClientRect(hwnd, &mut rc) }.is_err() {
         return;
     }
-    // BGR COLORREF: Dark #161618, Light #EEF0F6
-    let colorref: u32 = match theme {
-        ResolvedTheme::Dark => 0x0018_1616,
-        ResolvedTheme::Light => 0x00F6_F0EE,
+    let colorref: u32 = if backdrop_supported {
+        0x0000_0000
+    } else {
+        // BGR COLORREF fallback: Dark #0E1118, Light #ECF0F8
+        match theme {
+            ResolvedTheme::Dark => 0x0018_110E,
+            ResolvedTheme::Light => 0x00F8_F0EC,
+        }
     };
     unsafe {
         let brush = CreateSolidBrush(windows::Win32::Foundation::COLORREF(colorref));

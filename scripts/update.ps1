@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$Repo = "vgKatze/taskbar-widgets",
+    [string]$Repo = "vgKatze/catget",
     [string]$Token = $env:GITHUB_TOKEN,
     [switch]$CheckOnly,
     [switch]$Force,
@@ -25,11 +25,15 @@ function Normalize-Version {
 }
 
 function Get-InstalledVersion {
-    $regPath = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TaskbarWidgets"
-    if (Test-Path $regPath) {
-        $prop = Get-ItemProperty -Path $regPath -Name DisplayVersion -ErrorAction SilentlyContinue
-        if ($prop -and $prop.DisplayVersion) {
-            return [string]$prop.DisplayVersion
+    foreach ($regPath in @(
+        "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Catget",
+        "HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\TaskbarWidgets"
+    )) {
+        if (Test-Path $regPath) {
+            $prop = Get-ItemProperty -Path $regPath -Name DisplayVersion -ErrorAction SilentlyContinue
+            if ($prop -and $prop.DisplayVersion) {
+                return [string]$prop.DisplayVersion
+            }
         }
     }
     return $null
@@ -75,7 +79,7 @@ if ($useGh) {
     Write-Host "GitHub REST API uzerinden en son surum kontrol ediliyor ($Repo)..." -ForegroundColor DarkGray
     $headers = @{
         "Accept" = "application/vnd.github+json"
-        "User-Agent" = "TaskbarWidgets-Updater"
+        "User-Agent" = "Catget-Updater"
         "X-GitHub-Api-Version" = "2022-11-28"
     }
     if (-not [string]::IsNullOrWhiteSpace($Token)) {
@@ -108,7 +112,7 @@ $latestVer = Normalize-Version $latestTag
 Write-Host "En son surum: $latestTag ($releaseUrl)" -ForegroundColor Cyan
 
 if (-not $Force -and $installedVer -and $latestVer -and ($latestVer -le $installedVer)) {
-    Write-Host "Taskbar Widgets zaten guncel (v$installedVer)." -ForegroundColor Green
+    Write-Host "Catget zaten guncel (v$installedVer)." -ForegroundColor Green
     exit 0
 }
 
@@ -123,34 +127,40 @@ if ($CheckOnly) {
     exit 0
 }
 
-$tempDir = Join-Path $env:TEMP ("taskbar-widgets-update-" + [Guid]::NewGuid().ToString("N"))
+$tempDir = Join-Path $env:TEMP ("catget-update-" + [Guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tempDir -Force | Out-Null
 
 try {
-    $setupPath = Join-Path $tempDir "TaskbarWidgets-Setup.exe"
+    $assetName = "Catget-Setup.exe"
+    if (-not ($releaseAssets | Where-Object { $_.name -eq "Catget-Setup.exe" } | Select-Object -First 1)) {
+        if ($releaseAssets | Where-Object { $_.name -eq "TaskbarWidgets-Setup.exe" } | Select-Object -First 1) {
+            $assetName = "TaskbarWidgets-Setup.exe"
+        }
+    }
+    $setupPath = Join-Path $tempDir $assetName
     $sumsPath = Join-Path $tempDir "SHA256SUMS.txt"
 
     if ($useGh) {
-        Write-Host "TaskbarWidgets-Setup.exe ve SHA256SUMS.txt indiriliyor..." -ForegroundColor Cyan
-        & gh release download $latestTag --repo $Repo --pattern "TaskbarWidgets-Setup.exe" --pattern "SHA256SUMS.txt" --dir $tempDir --clobber
+        Write-Host "$assetName ve SHA256SUMS.txt indiriliyor..." -ForegroundColor Cyan
+        & gh release download $latestTag --repo $Repo --pattern $assetName --pattern "SHA256SUMS.txt" --dir $tempDir --clobber
         if ($LASTEXITCODE -ne 0) {
             throw "Release dosyalari gh ile indirilemedi."
         }
     } else {
-        $setupAsset = $releaseAssets | Where-Object { $_.name -eq "TaskbarWidgets-Setup.exe" } | Select-Object -First 1
+        $setupAsset = $releaseAssets | Where-Object { $_.name -eq $assetName } | Select-Object -First 1
         $sumsAsset = $releaseAssets | Where-Object { $_.name -eq "SHA256SUMS.txt" } | Select-Object -First 1
         if (-not $setupAsset) {
-            throw "Release icinde TaskbarWidgets-Setup.exe bulunamadi."
+            throw "Release icinde Catget-Setup.exe (veya TaskbarWidgets-Setup.exe) bulunamadi."
         }
         $dlHeaders = @{
             "Accept" = "application/octet-stream"
-            "User-Agent" = "TaskbarWidgets-Updater"
+            "User-Agent" = "Catget-Updater"
             "X-GitHub-Api-Version" = "2022-11-28"
         }
         if (-not [string]::IsNullOrWhiteSpace($Token)) {
             $dlHeaders["Authorization"] = "Bearer $Token"
         }
-        Write-Host "TaskbarWidgets-Setup.exe indiriliyor..." -ForegroundColor Cyan
+        Write-Host "$assetName indiriliyor..." -ForegroundColor Cyan
         Invoke-WebRequest -Uri $setupAsset.url -Headers $dlHeaders -OutFile $setupPath -UseBasicParsing
         if ($sumsAsset) {
             Invoke-WebRequest -Uri $sumsAsset.url -Headers $dlHeaders -OutFile $sumsPath -UseBasicParsing
@@ -165,9 +175,10 @@ try {
     if (-not (Test-Path $sumsPath)) {
         throw "SHA256SUMS.txt bulunamadi; guvenlik nedeniyle guncelleme durduruldu."
     }
-    $sumLine = Get-Content -Path $sumsPath | Where-Object { $_ -match 'TaskbarWidgets-Setup\.exe' } | Select-Object -First 1
+    $escapedAssetName = [regex]::Escape($assetName)
+    $sumLine = Get-Content -Path $sumsPath | Where-Object { $_ -match $escapedAssetName } | Select-Object -First 1
     if (-not $sumLine -or $sumLine -notmatch '^\s*([0-9a-fA-F]{64})\s+') {
-        throw "SHA256SUMS.txt icinde gecerli TaskbarWidgets-Setup.exe ozeti bulunamadi."
+        throw "SHA256SUMS.txt icinde gecerli $assetName ozeti bulunamadi."
     }
     $expectedHash = $Matches[1].ToLowerInvariant()
     $actualHash = (Get-FileHash -Path $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -180,14 +191,14 @@ try {
     if ($NoLaunch) {
         $installArgs += "--no-launch"
     }
-    Write-Host "Taskbar Widgets $latestTag sessizce kuruluyor/guncelleniyor..." -ForegroundColor Cyan
+    Write-Host "Catget $latestTag sessizce kuruluyor/guncelleniyor..." -ForegroundColor Cyan
     $proc = Start-Process -FilePath $setupPath -ArgumentList $installArgs -Wait -PassThru
     if ($proc.ExitCode -ne 0) {
         throw "Kurulum/guncelleme basarisiz oldu (cikis kodu: $($proc.ExitCode))."
     }
 
     Write-Host ""
-    Write-Host "Basarili! Taskbar Widgets $latestTag surumune guncellendi." -ForegroundColor Green
+    Write-Host "Basarili! Catget $latestTag surumune guncellendi." -ForegroundColor Green
 } finally {
     if (Test-Path $tempDir) {
         Remove-Item -Path $tempDir -Recurse -Force -ErrorAction SilentlyContinue

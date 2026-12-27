@@ -1,16 +1,16 @@
 [package]
-name = "taskbar-widgets"
-version = "0.3.0"
+name = "catget"
+version = "0.4.0"
 edition = "2021"
 build = "build.rs"
-description = "Lightweight native Windows 10/11 taskbar widgets for Spotify (with synced lyrics) and Weather"
+description = "Catget — Lightweight native Windows 10/11 Liquid Glass taskbar widgets for Weather and Music with synced lyrics"
 
 [[bin]]
-name = "taskbar-widgets"
+name = "catget"
 path = "src/main.rs"
 
 [[bin]]
-name = "taskbar-widgets-setup"
+name = "catget-setup"
 path = "src/bin/setup.rs"
 
 [dependencies]

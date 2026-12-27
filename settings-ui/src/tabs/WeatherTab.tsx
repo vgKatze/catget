@@ -64,7 +64,6 @@ export function WeatherTab({
       <GroupedSection title={t.sections.weatherCore}>
         <SettingRow
           label={t.labels.showWeather}
-          description={t.labels.showWeatherDesc}
           control={
             <IosSwitch
               checked={config.weather.enabled}
@@ -76,7 +75,6 @@ export function WeatherTab({
         <SettingRow
           divider
           label={t.labels.weatherProvider}
-          description={t.labels.weatherProviderDesc}
           control={
             <IosSegmentedControl<WeatherProvider>
               layoutGroup="weather-provider"
@@ -93,7 +91,7 @@ export function WeatherTab({
         />
       </GroupedSection>
 
-      <GroupedSection title={t.sections.weatherLocation} footer={t.status.privacyHint}>
+      <GroupedSection title={t.sections.weatherLocation}>
         <CitySearchRow
           label={t.labels.city}
           currentCity={config.weather.city}
@@ -116,9 +114,7 @@ export function WeatherTab({
               ? t.status.locating
               : locationError
                 ? `${t.status.locationFailed}: ${locationError}`
-                : config.weather.location_consent_granted
-                  ? `${t.labels.autoLocationDesc} · ${t.about.locationAuto}`
-                  : t.labels.autoLocationDesc
+                : undefined
           }
           control={
             <>
@@ -149,7 +145,6 @@ export function WeatherTab({
       <GroupedSection title={t.sections.weatherGlass}>
         <SettingRow
           label={t.labels.weatherBg}
-          description={t.labels.weatherBgDesc}
           control={
             <IosSwitch
               checked={config.weather.show_background}
@@ -164,7 +159,6 @@ export function WeatherTab({
         <SettingRow
           divider
           label={t.labels.weatherBorder}
-          description={t.labels.weatherBorderDesc}
           control={
             <IosSwitch
               checked={config.weather.show_border}
@@ -181,7 +175,6 @@ export function WeatherTab({
       <GroupedSection title={t.sections.weatherLayout}>
         <SettingRow
           label={t.labels.units}
-          description={t.labels.unitsDesc}
           control={
             <IosSegmentedControl<TemperatureUnit>
               layoutGroup="weather-units"
@@ -197,7 +190,6 @@ export function WeatherTab({
         <SettingRow
           divider
           label={t.labels.anchor}
-          description={t.labels.anchorDesc}
           control={
             <IosSegmentedControl<string>
               layoutGroup="weather-slot"
@@ -224,21 +216,11 @@ export function WeatherTab({
 
       <AdvancedDisclosure
         title={t.sections.advanced}
-        subtitle={t.sections.advancedWeatherSub}
         open={advancedOpen}
         onToggle={onToggleAdvanced}
       >
         <SettingRow
           label={isTr ? 'Hızlı Geçiş' : 'Preset Mode'}
-          description={
-            isDefaultAdvanced
-              ? isTr
-                ? 'Normal ayarlar aktif'
-                : 'Default settings active'
-              : isTr
-                ? 'Özel ayarlar aktif'
-                : 'Custom settings active'
-          }
           control={
             <button
               type="button"

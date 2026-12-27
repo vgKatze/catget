@@ -142,7 +142,7 @@ pub async fn fetch_wttr(
     let url = format!("https://wttr.in/{:.4},{:.4}?format=j1", geo.latitude, geo.longitude);
     let resp = client
         .get(&url)
-        .header(reqwest::header::USER_AGENT, "taskbar-widgets/0.1")
+        .header(reqwest::header::USER_AGENT, "catget/0.3")
         .send()
         .await
         .context("wttr.in request failed")?

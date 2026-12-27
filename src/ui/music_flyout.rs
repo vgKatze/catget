@@ -19,7 +19,7 @@ use crate::ui::icons::{
     draw_prev_icon_cached,
 };
 use crate::ui::ios_glass::{
-    album_art_radius, draw_click_ripple_cached, draw_flyout_drop_shadow_cached,
+    album_art_radius, capsule_radius, draw_click_ripple_cached, draw_flyout_drop_shadow_cached,
     draw_ios_capsule_button_cached, draw_liquid_glass_rect_cached,
 };
 use crate::ui::renderer::{draw_rounded_bitmap_cached, D2DCache, GraphicsContext, WidgetSurface};
@@ -527,16 +527,16 @@ pub fn render_music_flyout_opt(
         ctx.SetTransform(&base_tf);
     }
 
-    // Translucent smoked-glass iOS 26 frosty wash so live HostBackdropBlur glows through cleanly.
+    // Frosted Liquid Glass backdrop matching Settings' Living Liquid Glass readability & contrast.
     let bg_color = if backdrop_supported {
         match state.theme {
-            ResolvedTheme::Dark => D2D1_COLOR_F { r: 0.06, g: 0.07, b: 0.10, a: 0.54 },
-            ResolvedTheme::Light => D2D1_COLOR_F { r: 0.95, g: 0.96, b: 0.99, a: 0.58 },
+            ResolvedTheme::Dark => D2D1_COLOR_F { r: 0.075, g: 0.09, b: 0.13, a: 0.78 },
+            ResolvedTheme::Light => D2D1_COLOR_F { r: 0.95, g: 0.965, b: 0.99, a: 0.82 },
         }
     } else {
         match state.theme {
-            ResolvedTheme::Dark => D2D1_COLOR_F { r: 15.0 / 255.0, g: 17.0 / 255.0, b: 23.0 / 255.0, a: 0.90 },
-            ResolvedTheme::Light => D2D1_COLOR_F { r: 246.0 / 255.0, g: 248.0 / 255.0, b: 252.0 / 255.0, a: 0.93 },
+            ResolvedTheme::Dark => D2D1_COLOR_F { r: 0.06, g: 0.075, b: 0.11, a: 0.95 },
+            ResolvedTheme::Light => D2D1_COLOR_F { r: 0.95, g: 0.965, b: 0.99, a: 0.97 },
         }
     };
 
@@ -579,7 +579,7 @@ pub fn render_music_flyout_opt(
                 &stops,
                 D2D_POINT_2F { x: main_w * 0.25, y: 0.0 },
                 D2D_POINT_2F { x: total_w * 0.65, y: h * 0.82 },
-                1.0,
+                if is_dark { 0.55 } else { 0.38 },
             )
             .ok();
         if let Some(ref grad_brush) = grad_brush_opt {
@@ -1171,13 +1171,22 @@ pub fn render_music_flyout_opt(
         right: w - pad,
         bottom: h - pad,
     };
+    let lyrics_card_fill = if is_dark {
+        D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.075 }
+    } else {
+        D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.62 }
+    };
     draw_liquid_glass_rect_cached(
         ctx,
         Some(&surface.cache),
         card_rect,
         16.0,
-        Some(palette.card_bg),
-        (!is_dark).then_some(palette.card_border),
+        Some(lyrics_card_fill),
+        Some(if is_dark {
+            D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.14 }
+        } else {
+            palette.card_border
+        }),
         true,
         0.0,
         None,
@@ -1531,15 +1540,24 @@ pub fn render_music_flyout_opt(
         is_dark,
     );
 
-    // Expanding tactile specular ripple ring on button clicks.
+    // Expanding tactile specular ripple ring on button clicks, clipped strictly to the flyout frame.
     if let Some((r, p, accent_tinted)) = flyout.click_ripple {
+        let rw = (r.right - r.left).max(1.0);
+        let rh = (r.bottom - r.top).max(1.0);
+        unsafe {
+            ctx.PushAxisAlignedClip(&full_panel_rect, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        }
         draw_click_ripple_cached(
             ctx,
             &surface.cache,
             r,
+            capsule_radius(rw, rh),
             p,
             accent_tinted.then_some(music_palette.accent),
         );
+        unsafe {
+            ctx.PopAxisAlignedClip();
+        }
     }
 
     unsafe {

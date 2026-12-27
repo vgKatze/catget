@@ -11,7 +11,7 @@ use tracing::{debug, info, warn};
 
 const LRCLIB_GET_URL: &str = "https://lrclib.net/api/get";
 const LRCLIB_SEARCH_URL: &str = "https://lrclib.net/api/search";
-const LRCLIB_USER_AGENT: &str = "taskbar-widgets/0.1 (https://github.com/taskbar-widgets)";
+const LRCLIB_USER_AGENT: &str = "catget/0.3 (https://github.com/vgKatze/catget)";
 const MAX_MISS_CACHE: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,7 +103,7 @@ impl LyricsServiceHandle {
 }
 
 pub fn lyrics_cache_dir() -> Option<PathBuf> {
-    ProjectDirs::from("", "", "taskbar-widgets").map(|p| p.cache_dir().join("lyrics"))
+    ProjectDirs::from("", "", "catget").map(|p| p.cache_dir().join("lyrics"))
 }
 
 pub fn cache_key_hash(artist: &str, title: &str, duration_secs: Option<u64>) -> String {
@@ -690,7 +690,7 @@ mod tests {
 
     #[test]
     fn disk_cache_round_trips_parsed_lyrics() {
-        let temp_dir = std::env::temp_dir().join("taskbar_widgets_lyrics_cache_test");
+        let temp_dir = std::env::temp_dir().join("catget_lyrics_cache_test");
         let _ = fs::remove_dir_all(&temp_dir);
 
         let lookup = TrackLookup {

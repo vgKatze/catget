@@ -12,7 +12,7 @@ pub const fn pick<'a>(lang: Language, en: &'a str, tr: &'a str) -> &'a str {
 // --- Settings Window ---
 
 pub fn settings_window_title(lang: Language) -> &'static str {
-    pick(lang, "Taskbar Widgets Settings", "Taskbar Widgets Ayarlar")
+    pick(lang, "Catget Settings", "Catget Ayarlar")
 }
 
 // --- Shared Weather Location & Search Controls ---

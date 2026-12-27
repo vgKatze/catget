@@ -720,10 +720,12 @@ pub fn draw_flyout_drop_shadow_cached(
 }
 
 /// Draws a crisp expanding specular glass ripple ring around `rect` on button click (`progress: 0..1`).
+/// `corner_radius` must match the target control's real corner radius (clamped to capsule half-height).
 pub fn draw_click_ripple_cached(
     ctx: &ID2D1DeviceContext,
     cache: &RefCell<D2DCache>,
     rect: D2D_RECT_F,
+    corner_radius: f32,
     progress: f32,
     tint: Option<D2D1_COLOR_F>,
 ) {
@@ -733,12 +735,12 @@ pub fn draw_click_ripple_cached(
     }
     let inv = 1.0 - p;
     let ease_out = 1.0 - inv * inv * inv;
-    let expand = 7.0 * ease_out;
-    let alpha = 0.44 * inv * inv;
+    let expand = 4.5 * ease_out;
+    let alpha = 0.40 * inv * inv;
     if alpha <= 0.004 {
         return;
     }
-    let stroke = (1.5 - 0.6 * p).max(0.6);
+    let stroke = (1.35 - 0.55 * p).max(0.6);
     let base = tint.unwrap_or(D2D1_COLOR_F {
         r: 1.0,
         g: 1.0,
@@ -753,7 +755,7 @@ pub fn draw_click_ripple_cached(
     };
     let w = (rect.right - rect.left).max(1.0);
     let h = (rect.bottom - rect.top).max(1.0);
-    let r_base = capsule_radius(w, h);
+    let r_base = corner_radius.clamp(1.0, capsule_radius(w, h));
     let ring = D2D1_ROUNDED_RECT {
         rect: D2D_RECT_F {
             left: rect.left - expand,
@@ -766,6 +768,57 @@ pub fn draw_click_ripple_cached(
     };
     if let Ok(b) = cache.borrow_mut().dynamic_solid(ctx, col) {
         unsafe { ctx.DrawRoundedRectangle(&ring, &b, stroke, None) };
+    }
+}
+
+/// Draws an in-card tactile specular press flash strictly INSIDE `rect` with exact `corner_radius`.
+/// Zero bleed outside card borders — designed for rectangular cards and list rows.
+pub fn draw_card_press_flash_cached(
+    ctx: &ID2D1DeviceContext,
+    cache: &RefCell<D2DCache>,
+    rect: D2D_RECT_F,
+    corner_radius: f32,
+    progress: f32,
+    tint: Option<D2D1_COLOR_F>,
+) {
+    let p = progress.clamp(0.0, 1.0);
+    if p >= 0.999 {
+        return;
+    }
+    let inv = 1.0 - p;
+    let fade = inv * inv;
+    let w = (rect.right - rect.left).max(1.0);
+    let h = (rect.bottom - rect.top).max(1.0);
+    let r = corner_radius.clamp(1.0, capsule_radius(w, h));
+    let base = tint.unwrap_or(D2D1_COLOR_F {
+        r: 1.0,
+        g: 1.0,
+        b: 1.0,
+        a: 1.0,
+    });
+    let fill_col = D2D1_COLOR_F {
+        r: base.r,
+        g: base.g,
+        b: base.b,
+        a: 0.14 * fade,
+    };
+    let rim_col = D2D1_COLOR_F {
+        r: base.r,
+        g: base.g,
+        b: base.b,
+        a: 0.32 * fade,
+    };
+    let inner = inset_rect(rect, 0.5);
+    let rr = D2D1_ROUNDED_RECT {
+        rect: inner,
+        radiusX: (r - 0.5).max(1.0),
+        radiusY: (r - 0.5).max(1.0),
+    };
+    if let Ok(fb) = cache.borrow_mut().dynamic_solid(ctx, fill_col) {
+        unsafe { ctx.FillRoundedRectangle(&rr, &fb) };
+    }
+    if let Ok(rb) = cache.borrow_mut().dynamic_solid(ctx, rim_col) {
+        unsafe { ctx.DrawRoundedRectangle(&rr, &rb, 1.0, None) };
     }
 }
 

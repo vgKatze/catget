@@ -12,7 +12,8 @@ use crate::ui::ios_glass::draw_liquid_glass_rect_cached;
 use crate::ui::renderer::{D2DCache, GraphicsContext};
 use crate::ui::weather_bg::GlassBackdrop;
 use crate::ui::weather_flyout::{
-    draw_ios_weather_card, draw_single_line, rgba, WeatherFlyoutAction, WeatherScreen,
+    draw_ios_weather_card_with_backdrop, draw_single_line, rgba, WeatherFlyoutAction,
+    WeatherScreen,
 };
 use crate::weather::types::{
     aqi_category_loc, compute_solar_progress, format_daylight_duration, format_hhmm,
@@ -98,7 +99,15 @@ pub fn draw_glass_card_frosted(
     backdrop: Option<&GlassBackdrop<'_>>,
 ) -> Result<()> {
     let c = backdrop.map(|bd| bd.cache).unwrap_or(cache);
-    draw_ios_weather_card(ctx, c, rect, hovered, interactive, radius);
+    draw_ios_weather_card_with_backdrop(
+        ctx,
+        c,
+        rect,
+        if hovered { 1.0 } else { 0.0 },
+        interactive,
+        radius,
+        backdrop,
+    );
     Ok(())
 }
 
@@ -762,6 +771,20 @@ pub fn render_detail_screen(
             .ok();
         unsafe {
             d.ctx.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+            if let Some(bd) = d.glass_backdrop.as_ref() {
+                let mut cur_tx = Matrix3x2::identity();
+                d.ctx.GetTransform(&mut cur_tx);
+                bd.blurred_brush.SetTransform(&Matrix3x2 {
+                    M11: bd.blurred_scale_x,
+                    M12: 0.0,
+                    M21: 0.0,
+                    M22: bd.blurred_scale_y,
+                    M31: bd.bg_transform.M31 - cur_tx.M31,
+                    M32: bd.bg_transform.M32 - cur_tx.M32,
+                });
+                bd.blurred_brush.SetOpacity(alpha);
+                d.ctx.FillRoundedRectangle(&hdr_rr, bd.blurred_brush);
+            }
             if let Some(hb) = hb_opt {
                 d.ctx.FillRoundedRectangle(&hdr_rr, &hb);
             }
@@ -1051,14 +1074,18 @@ fn render_daily_detail(
                 );
             }
         }
-        // Hit target adjusted to window coordinates (-scroll_y).
-        let hit_rect = D2D_RECT_F {
-            left: row_rect.left,
-            top: row_rect.top - d.scroll_y,
-            right: row_rect.right,
-            bottom: row_rect.bottom - d.scroll_y,
-        };
-        d.push_hit(hit_rect, WeatherFlyoutAction::SelectDailyDay(i));
+        // Hit target adjusted to window coordinates (-scroll_y) and clamped to visible scroll viewport.
+        let hit_top = (row_rect.top - d.scroll_y).max(52.0);
+        let hit_bottom = (row_rect.bottom - d.scroll_y).min(d.h - 18.0);
+        if hit_bottom > hit_top + 1.0 {
+            let hit_rect = D2D_RECT_F {
+                left: row_rect.left,
+                top: hit_top,
+                right: row_rect.right,
+                bottom: hit_bottom,
+            };
+            d.push_hit(hit_rect, WeatherFlyoutAction::SelectDailyDay(i));
+        }
 
         draw_single_line(
             d.ctx,

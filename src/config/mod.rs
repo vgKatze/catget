@@ -397,13 +397,31 @@ impl Config {
     }
 
     pub fn config_path() -> Result<PathBuf> {
-        let proj = ProjectDirs::from("", "", "taskbar-widgets")
-            .context("Could not resolve %APPDATA% directory for taskbar-widgets")?;
+        let proj = ProjectDirs::from("", "", "catget")
+            .context("Could not resolve %APPDATA% directory for catget")?;
         Ok(proj.config_dir().join("config.toml"))
+    }
+
+    /// One-time seamless migration from legacy `taskbar-widgets/config/config.toml`.
+    fn maybe_migrate_legacy_config(new_path: &Path) {
+        if new_path.exists() {
+            return;
+        }
+        let Some(legacy_proj) = ProjectDirs::from("", "", "taskbar-widgets") else {
+            return;
+        };
+        let legacy_path = legacy_proj.config_dir().join("config.toml");
+        if legacy_path.is_file() {
+            if let Some(parent) = new_path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            let _ = fs::copy(&legacy_path, new_path);
+        }
     }
 
     pub fn load_or_create() -> Result<(Self, PathBuf)> {
         let path = Self::config_path()?;
+        Self::maybe_migrate_legacy_config(&path);
         let cfg = Self::load_or_create_at(&path)?;
         Ok((cfg, path))
     }

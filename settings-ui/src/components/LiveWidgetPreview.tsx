@@ -16,7 +16,7 @@ import {
   Wifi,
   Volume2,
 } from 'lucide-react';
-import type { Config, LivePreviewSnapshot, ResolvedTheme } from '../types';
+import type { Config, LivePreviewSnapshot, ResolvedTheme, SettingsTab } from '../types';
 
 interface LiveWidgetPreviewProps {
   title: string;
@@ -24,6 +24,8 @@ interface LiveWidgetPreviewProps {
   config: Config;
   preview: LivePreviewSnapshot;
   theme: ResolvedTheme;
+  activeTab?: SettingsTab;
+  onSelectTab?: (tab: SettingsTab) => void;
 }
 
 function WeatherGlyph({ condition, size, color }: { condition: string; size: number; color: string }) {
@@ -68,10 +70,10 @@ function scaleRgbaAlpha(css: string, factor: number): string {
 
 export function LiveWidgetPreview({
   title,
-  subtitle,
   config,
   preview,
   theme,
+  onSelectTab,
 }: LiveWidgetPreviewProps) {
   const isDark = theme === 'dark';
   const [hoveredPill, setHoveredPill] = useState<'weather' | 'music' | null>(null);
@@ -167,14 +169,24 @@ export function LiveWidgetPreview({
     <motion.div
       key="preview-weather"
       layout
+      role={onSelectTab ? 'button' : undefined}
+      tabIndex={onSelectTab ? 0 : undefined}
+      onClick={() => onSelectTab?.('weather')}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelectTab?.('weather');
+        }
+      }}
       onMouseEnter={() => setHoveredPill('weather')}
       onMouseLeave={() => setHoveredPill(null)}
+      whileTap={onSelectTab ? { scale: 0.96 } : undefined}
       animate={{
         opacity: config.weather.enabled ? 1 : 0.25,
         scale: weatherHovered ? 1.02 : 1,
       }}
-      transition={{ type: 'spring', visualDuration: 0.26, bounce: 0.16 }}
-      className="relative flex h-[36px] shrink-0 cursor-default items-center justify-center overflow-hidden"
+      transition={{ type: 'spring', visualDuration: 0.25, bounce: 0.18 }}
+      className="relative flex h-[36px] shrink-0 cursor-pointer items-center justify-center overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
       style={{
         gap: wCompact ? 3 : 6,
         paddingLeft: wPadX,
@@ -255,14 +267,24 @@ export function LiveWidgetPreview({
     <motion.div
       key="preview-music"
       layout
+      role={onSelectTab ? 'button' : undefined}
+      tabIndex={onSelectTab ? 0 : undefined}
+      onClick={() => onSelectTab?.('music')}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          onSelectTab?.('music');
+        }
+      }}
       onMouseEnter={() => setHoveredPill('music')}
       onMouseLeave={() => setHoveredPill(null)}
+      whileTap={onSelectTab ? { scale: 0.96 } : undefined}
       animate={{
         opacity: config.music.enabled ? 1 : 0.25,
         scale: musicHovered ? 1.02 : 1,
       }}
-      transition={{ type: 'spring', visualDuration: 0.26, bounce: 0.16 }}
-      className="relative flex h-[36px] min-w-0 cursor-default items-center gap-2 overflow-hidden"
+      transition={{ type: 'spring', visualDuration: 0.25, bounce: 0.18 }}
+      className="relative flex h-[36px] min-w-0 cursor-pointer items-center gap-2 overflow-hidden outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
       style={{
         paddingLeft: mPadX,
         paddingRight: mPadX,
@@ -467,9 +489,6 @@ export function LiveWidgetPreview({
             style={{ color: 'var(--text-secondary)' }}
           >
             {title}
-          </div>
-          <div className="truncate text-[11.5px]" style={{ color: 'var(--text-tertiary)' }}>
-            {subtitle}
           </div>
         </div>
         {coupled && (

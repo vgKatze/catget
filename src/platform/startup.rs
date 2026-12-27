@@ -8,7 +8,8 @@ use windows::Win32::System::Registry::{
 };
 
 const RUN_SUBKEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const RUN_VALUE_NAME: PCWSTR = w!("TaskbarWidgets");
+const RUN_VALUE_NAME: PCWSTR = w!("Catget");
+const LEGACY_RUN_VALUE_NAME: PCWSTR = w!("TaskbarWidgets");
 
 pub fn format_startup_command(exe_path: &Path) -> String {
     format!("\"{}\" --startup", exe_path.display())
@@ -49,9 +50,12 @@ pub fn set_startup_enabled(enabled: bool) -> Result<()> {
         if err.is_err() {
             Err(anyhow!("Failed to write startup registry value: {err:?}"))
         } else {
+            // Remove legacy TaskbarWidgets entry so upgrading users never launch twice.
+            unsafe { let _ = RegDeleteValueW(key, LEGACY_RUN_VALUE_NAME); }
             Ok(())
         }
     } else {
+        unsafe { let _ = RegDeleteValueW(key, LEGACY_RUN_VALUE_NAME); }
         let err = unsafe { RegDeleteValueW(key, RUN_VALUE_NAME) };
         if err.is_ok() || err == ERROR_FILE_NOT_FOUND {
             Ok(())
@@ -72,10 +76,10 @@ mod tests {
 
     #[test]
     fn quotes_startup_exe_path() {
-        let path = Path::new(r"C:\Program Files (x86)\TaskbarWidgets\taskbar-widgets.exe");
+        let path = Path::new(r"C:\Program Files (x86)\Catget\catget.exe");
         assert_eq!(
             format_startup_command(path),
-            r#""C:\Program Files (x86)\TaskbarWidgets\taskbar-widgets.exe" --startup"#
+            r#""C:\Program Files (x86)\Catget\catget.exe" --startup"#
         );
     }
 }

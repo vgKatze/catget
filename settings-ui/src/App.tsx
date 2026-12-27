@@ -3,13 +3,15 @@ import { CloudSun, Info, Music2, Settings2 } from 'lucide-react';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import {
   DEV_FALLBACK_STATE,
-  isNativeHost,
   sendCommand,
   subscribeHostMessages,
 } from './bridge';
+import { CatgetLogo } from './components/CatgetLogo';
+import { GlassSurface } from './components/GlassSurface';
 import { LiveWidgetPreview } from './components/LiveWidgetPreview';
 import { LocationConsentSheet } from './components/LocationConsentSheet';
 import { getStrings } from './i18n';
+import { SPRINGS } from './lib/motion';
 import { AboutTab } from './tabs/AboutTab';
 import { GeneralTab } from './tabs/GeneralTab';
 import { MusicTab } from './tabs/MusicTab';
@@ -57,11 +59,14 @@ export function App() {
     };
   }, []);
 
-  // Apply resolved theme synchronously before paint to prevent white flash.
+  // Apply resolved theme and native backdrop mode synchronously before paint.
   useLayoutEffect(() => {
     const root = document.documentElement;
     root.setAttribute('data-theme', state.resolved_theme);
-  }, [state.resolved_theme]);
+    if (state.backdrop_supported !== undefined) {
+      root.setAttribute('data-backdrop', state.backdrop_supported ? 'acrylic' : 'solid');
+    }
+  }, [state.resolved_theme, state.backdrop_supported]);
 
   const lang = state.config.general.language;
   const t = useMemo(() => getStrings(lang), [lang]);
@@ -149,35 +154,68 @@ export function App() {
     about: { title: t.headers.about, sub: t.headers.aboutSub },
   };
 
+  // Living Ambient Light Sync (`lume` + `color_extract` palette bridge)
+  const isDark = state.resolved_theme === 'dark';
+  const primaryOrbColor =
+    activeTab === 'weather'
+      ? state.preview.weather_accent_css
+      : activeTab === 'music'
+        ? state.preview.music_accent_css
+        : activeTab === 'about'
+          ? '#F2A7C0'
+          : state.preview.weather_accent_css;
+  const secondaryOrbColor =
+    activeTab === 'weather'
+      ? '#64D2FF'
+      : activeTab === 'music'
+        ? state.preview.music_accent_css
+        : activeTab === 'about'
+          ? '#D87A9E'
+          : state.preview.music_accent_css;
+  const orbOpacity = isDark ? 0.08 : 0.1;
+
   return (
     <MotionConfig reducedMotion="user">
-      <div className="flex h-full w-full overflow-hidden">
-        {/* Sidebar */}
-        <aside
-          className="flex w-[224px] shrink-0 flex-col justify-between px-3 py-4"
+      <div
+        className="relative flex h-full w-full gap-3 overflow-hidden p-3"
+        style={{ background: 'var(--bg-shell-wash)' }}
+      >
+        {/* Subtle ambient aura synchronized with active tab & live widget palettes */}
+        <div
+          className="ambient-orb"
           style={{
-            background: 'var(--bg-sidebar)',
-            borderRight: '1px solid var(--separator)',
-            backdropFilter: 'blur(26px)',
+            width: 220,
+            height: 220,
+            top: -80,
+            right: -40,
+            backgroundColor: primaryOrbColor,
+            opacity: orbOpacity,
           }}
+        />
+        <div
+          className="ambient-orb"
+          style={{
+            width: 180,
+            height: 180,
+            bottom: -70,
+            left: 190,
+            backgroundColor: secondaryOrbColor,
+            opacity: orbOpacity * 0.75,
+          }}
+        />
+
+        {/* Floating Liquid Glass Navigation Rail */}
+        <GlassSurface
+          variant="rail"
+          className="z-10 flex w-[220px] shrink-0 flex-col justify-between p-3"
         >
           <div className="flex flex-col gap-5">
-            {/* App identity */}
-            <div className="flex items-center gap-2.5 px-2">
-              <div
-                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[9px]"
-                style={{
-                  background: 'var(--bg-card)',
-                  border: '1px solid var(--border-card)',
-                  boxShadow: 'var(--glass-rim), var(--shadow-card)',
-                  color: 'var(--accent)',
-                }}
-              >
-                <CloudSun size={16} strokeWidth={2.0} />
-              </div>
+            {/* Catget Brand Identity */}
+            <div className="flex items-center gap-2.5 px-1.5 pt-1">
+              <CatgetLogo size={36} />
               <div className="min-w-0">
                 <div
-                  className="truncate text-[13.5px] leading-tight font-semibold tracking-tight"
+                  className="truncate text-[14.5px] leading-tight font-semibold tracking-tight"
                   style={{ color: 'var(--text-primary)' }}
                 >
                   {t.appName}
@@ -191,32 +229,39 @@ export function App() {
               </div>
             </div>
 
-            {/* Navigation */}
-            <nav className="flex flex-col gap-0.5">
+            {/* Navigation Pills */}
+            <nav className="flex flex-col gap-1">
               {navItems.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
                 return (
-                  <button
+                  <motion.button
                     key={item.id}
                     type="button"
+                    whileTap={{ scale: 0.97 }}
+                    transition={SPRINGS.micro}
                     onClick={() => setActiveTab(item.id)}
-                    className="relative flex w-full cursor-pointer items-center gap-2.5 rounded-[9px] border-0 bg-transparent px-2.5 py-1.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                    className="relative flex w-full cursor-pointer items-center gap-2.5 rounded-[11px] border-0 bg-transparent px-2.5 py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                   >
                     {active && (
-                      <motion.span
-                        layoutId="sidebar-active-pill"
-                        transition={{
-                          type: 'spring',
-                          visualDuration: 0.24,
-                          bounce: 0.16,
-                        }}
-                        className="absolute inset-0 rounded-[9px]"
-                        style={{
-                          background: 'var(--bg-segmented-active)',
-                          boxShadow: 'var(--shadow-pill)',
-                        }}
-                      />
+                      <>
+                        <motion.span
+                          layoutId="catget-sidebar-active-pill"
+                          transition={SPRINGS.snappy}
+                          className="absolute inset-0 rounded-[9px]"
+                          style={{
+                            background: isDark
+                              ? 'rgba(255, 255, 255, 0.085)'
+                              : 'rgba(20, 28, 46, 0.065)',
+                          }}
+                        />
+                        <motion.span
+                          layoutId="catget-sidebar-active-bar"
+                          transition={SPRINGS.snappy}
+                          className="absolute top-1/2 left-[3px] h-[14px] w-[3px] -translate-y-1/2 rounded-full"
+                          style={{ background: 'var(--accent)' }}
+                        />
+                      </>
                     )}
                     <span
                       className="relative z-10 flex h-[22px] w-[22px] shrink-0 items-center justify-center"
@@ -225,7 +270,7 @@ export function App() {
                         transition: 'color 150ms ease',
                       }}
                     >
-                      <Icon size={15.5} strokeWidth={active ? 2.15 : 1.85} />
+                      <Icon size={16} strokeWidth={active ? 2.2 : 1.85} />
                     </span>
                     <span
                       className="relative z-10 truncate text-[13px]"
@@ -245,40 +290,31 @@ export function App() {
                         }}
                       />
                     )}
-                  </button>
+                  </motion.button>
                 );
               })}
             </nav>
           </div>
 
-          {/* Quiet version caption */}
+          {/* Version */}
           <div
-            className="flex items-center justify-between px-2.5 text-[11px]"
+            className="px-2.5 text-[11px] font-medium tabular-nums"
             style={{ color: 'var(--text-tertiary)' }}
           >
-            <span className="truncate font-medium">
-              {isNativeHost() ? t.liveStatus : 'Preview'}
-            </span>
-            <span className="tabular-nums">v{state.version}</span>
+            v{state.version}
           </div>
-        </aside>
+        </GlassSurface>
 
-        {/* Main Content Pane */}
-        <main className="ios-scroll flex-1 px-7 pt-6">
-          <div className="mx-auto max-w-[600px]">
-            <header className="mb-5">
+        {/* Main Content Viewport */}
+        <main className="ios-scroll relative z-10 flex-1 rounded-[18px] px-6 pt-4 pb-6">
+          <div className="mx-auto max-w-[610px]">
+            <header className="mb-3.5">
               <h1
                 className="m-0 text-[24px] leading-tight font-semibold tracking-tight"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {headerMap[activeTab].title}
               </h1>
-              <p
-                className="mt-1 mb-0 text-[13px]"
-                style={{ color: 'var(--text-secondary)' }}
-              >
-                {headerMap[activeTab].sub}
-              </p>
             </header>
 
             {activeTab !== 'about' && (
@@ -289,6 +325,8 @@ export function App() {
                   config={state.config}
                   preview={state.preview}
                   theme={state.resolved_theme}
+                  activeTab={activeTab}
+                  onSelectTab={setActiveTab}
                 />
               </div>
             )}
@@ -300,9 +338,7 @@ export function App() {
                 animate={{ opacity: 1, y: 0 }}
                 exit={{ opacity: 0, y: -5 }}
                 transition={{
-                  type: 'spring',
-                  stiffness: 440,
-                  damping: 34,
+                  ...SPRINGS.gentle,
                   opacity: { duration: 0.14 },
                 }}
               >

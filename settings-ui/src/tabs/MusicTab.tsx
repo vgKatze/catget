@@ -1,3 +1,4 @@
+import { AnimatePresence, motion } from 'motion/react';
 import { RefreshCw, RotateCcw } from 'lucide-react';
 import { useState } from 'react';
 import { AdvancedDisclosure, GroupedSection, RowDivider, SettingRow } from '../components/GroupedSection';
@@ -5,6 +6,7 @@ import { IosSegmentedControl } from '../components/IosSegmentedControl';
 import { IosSlider } from '../components/IosSlider';
 import { IosSwitch } from '../components/IosSwitch';
 import type { getStrings } from '../i18n';
+import { SPRINGS } from '../lib/motion';
 import type {
   AudioAppInfo,
   Config,
@@ -45,6 +47,8 @@ export function MusicTab({
   const isLeft = config.music.slot === 'auto_left' || config.music.slot === 'left';
   const isTr = config.general.language === 'tr';
   const [filterDraft, setFilterDraft] = useState(config.music.media_app_filter);
+  const [resyncSpin, setResyncSpin] = useState(0);
+  const [resyncHovered, setResyncHovered] = useState(false);
   const [eqDraft, setEqDraft] = useState(
     config.music.eq_audio_source.startsWith('app:')
       ? config.music.eq_audio_source.slice(4)
@@ -67,10 +71,63 @@ export function MusicTab({
 
   return (
     <div className="flex flex-col gap-5 pb-6">
-      <GroupedSection title={t.sections.musicCore}>
+      <GroupedSection
+        title={t.sections.musicCore}
+        action={
+          <div className="relative">
+            <motion.button
+              type="button"
+              aria-label={t.buttons.resyncSpotify}
+              onClick={() => {
+                setResyncSpin((c) => c + 1);
+                onResyncSpotify();
+              }}
+              onMouseEnter={() => setResyncHovered(true)}
+              onMouseLeave={() => setResyncHovered(false)}
+              onFocus={() => setResyncHovered(true)}
+              onBlur={() => setResyncHovered(false)}
+              whileTap={{ scale: 0.9 }}
+              transition={SPRINGS.micro}
+              className="flex h-[26px] w-[26px] cursor-pointer items-center justify-center rounded-[8px] border transition-colors outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              style={{
+                background: resyncHovered ? 'var(--bg-button-hover)' : 'var(--bg-button)',
+                borderColor: 'var(--border-card)',
+                color: resyncHovered ? 'var(--text-primary)' : 'var(--text-secondary)',
+              }}
+            >
+              <motion.span
+                animate={{ rotate: resyncSpin * 360 }}
+                transition={SPRINGS.gentle}
+                className="flex items-center justify-center"
+              >
+                <RefreshCw size={12.5} strokeWidth={2.1} />
+              </motion.span>
+            </motion.button>
+            <AnimatePresence>
+              {resyncHovered && (
+                <motion.div
+                  initial={{ opacity: 0, y: 4, scale: 0.95 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 3, scale: 0.95 }}
+                  transition={SPRINGS.micro}
+                  className="pointer-events-none absolute right-0 bottom-full z-40 mb-1.5 rounded-[8px] px-2 py-1 text-[11px] font-medium whitespace-nowrap"
+                  style={{
+                    background: 'var(--bg-elevated)',
+                    color: 'var(--text-primary)',
+                    border: '1px solid var(--border-card)',
+                    boxShadow: 'var(--shadow-card)',
+                    backdropFilter: 'blur(16px)',
+                  }}
+                >
+                  {t.buttons.resyncSpotify}
+                </motion.div>
+              )}
+            </AnimatePresence>
+          </div>
+        }
+      >
         <SettingRow
           label={t.labels.showMusic}
-          description={t.labels.showMusicDesc}
           control={
             <IosSwitch
               checked={config.music.enabled}
@@ -82,7 +139,6 @@ export function MusicTab({
         <SettingRow
           divider
           label={t.labels.showLyrics}
-          description={t.labels.showLyricsDesc}
           control={
             <IosSwitch
               checked={config.music.show_lyrics_on_taskbar}
@@ -96,7 +152,6 @@ export function MusicTab({
         <SettingRow
           divider
           label={t.labels.anchor}
-          description={t.labels.anchorDesc}
           control={
             <IosSegmentedControl<string>
               layoutGroup="music-slot"
@@ -112,23 +167,11 @@ export function MusicTab({
             />
           }
         />
-        <RowDivider />
-        <div className="flex items-center justify-end px-4 py-3">
-          <button type="button" onClick={onResyncSpotify} className="ios-button">
-            <RefreshCw size={13} />
-            <span>{t.buttons.resyncSpotify}</span>
-          </button>
-        </div>
       </GroupedSection>
 
-      <GroupedSection title={isTr ? 'MEDYA VE EQ KAYNAĞI' : 'PLAYER & EQ SOURCE'}>
+      <GroupedSection title={isTr ? 'MEDYA VE VISUALIZER' : 'MEDIA & VISUALIZER'}>
         <SettingRow
           label={isTr ? 'Müzik Uygulaması' : 'Music Player'}
-          description={
-            isTr
-              ? 'Ses kontrolü aktif müzik uygulamasına uygulanır'
-              : 'Volume control applies strictly to the active music player'
-          }
           control={
             <IosSegmentedControl<MediaSourceMode>
               layoutGroup="music-source-mode"
@@ -208,12 +251,7 @@ export function MusicTab({
           <div className="flex items-center justify-between gap-2">
             <div className="min-w-0">
               <div className="text-[13.5px] font-medium" style={{ color: 'var(--text-primary)' }}>
-                {isTr ? 'EQ Ses Kaynağı' : 'EQ Audio Source'}
-              </div>
-              <div className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
-                {isTr
-                  ? 'EQ göstergesinin veri çekeceği uygulamayı seçin'
-                  : 'Choose which app feeds the EQ visualizer'}
+                {isTr ? 'Visualizer Ses Kaynağı' : 'Visualizer Audio Source'}
               </div>
             </div>
             <button type="button" onClick={onRefreshAudioApps} className="ios-button !px-2.5 !py-1">
@@ -292,7 +330,6 @@ export function MusicTab({
       <GroupedSection title={t.sections.musicGlass}>
         <SettingRow
           label={t.labels.musicBg}
-          description={t.labels.musicBgDesc}
           control={
             <IosSwitch
               checked={config.music.show_background}
@@ -307,7 +344,6 @@ export function MusicTab({
         <SettingRow
           divider
           label={t.labels.musicBorder}
-          description={t.labels.musicBorderDesc}
           control={
             <IosSwitch
               checked={config.music.show_border}
@@ -321,21 +357,11 @@ export function MusicTab({
 
       <AdvancedDisclosure
         title={t.sections.advanced}
-        subtitle={t.sections.advancedMusicSub}
         open={advancedOpen}
         onToggle={onToggleAdvanced}
       >
         <SettingRow
           label={isTr ? 'Hızlı Geçiş' : 'Preset Mode'}
-          description={
-            isDefaultAdvanced
-              ? isTr
-                ? 'Normal ayarlar aktif'
-                : 'Default settings active'
-              : isTr
-                ? 'Özel ayarlar aktif'
-                : 'Custom settings active'
-          }
           control={
             <button
               type="button"

@@ -7,7 +7,7 @@ use anyhow::{anyhow, Context, Result};
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-const MET_NORWAY_URL: &str = "https://api.met.no/weatherapi/locationforecast/2.0/compact";
+const MET_NORWAY_URL: &str = "https://api.met.no/weatherapi/locationforecast/2.0/complete";
 
 #[derive(Debug, Deserialize)]
 struct MetResponse {
@@ -32,6 +32,8 @@ struct MetData {
     next_1_hours: Option<MetPeriod>,
     #[serde(default)]
     next_6_hours: Option<MetPeriod>,
+    #[serde(default)]
+    next_12_hours: Option<MetPeriod>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -73,6 +75,29 @@ fn conv_temp(celsius: f32, units: TemperatureUnit) -> f32 {
     match units {
         TemperatureUnit::Celsius => celsius,
         TemperatureUnit::Fahrenheit => celsius * 1.8 + 32.0,
+    }
+}
+
+/// Estimates precipitation probability (%) when a provider omits it (e.g. MET Norway outside Nordics).
+pub fn estimate_precip_prob(p_mm: f32, wmo_code: u8) -> u8 {
+    if p_mm >= 2.5 {
+        90
+    } else if p_mm >= 1.0 {
+        80
+    } else if p_mm >= 0.4 {
+        65
+    } else if p_mm >= 0.1 {
+        45
+    } else if p_mm > 0.0 {
+        25
+    } else if matches!(wmo_code, 95..=99) {
+        75
+    } else if matches!(wmo_code, 63..=65 | 73..=75 | 81..=82) {
+        60
+    } else if matches!(wmo_code, 51..=61 | 66..=71 | 80) {
+        40
+    } else {
+        0
     }
 }
 
@@ -123,7 +148,7 @@ pub async fn fetch_met_norway(
         .get(&url)
         .header(
             reqwest::header::USER_AGENT,
-            "taskbar-widgets/0.1 (Windows desktop weather widget)",
+            "catget/0.3 (Windows desktop weather widget)",
         )
         .send()
         .await
@@ -212,6 +237,14 @@ pub fn parse_met_norway_json(
             .as_ref()
             .and_then(|p| p.details.as_ref())
             .and_then(|d| d.precipitation_amount)
+            .or_else(|| {
+                entry
+                    .data
+                    .next_6_hours
+                    .as_ref()
+                    .and_then(|p| p.details.as_ref())
+                    .and_then(|d| d.precipitation_amount.map(|v| v / 6.0))
+            })
             .unwrap_or(0.0);
         let p_prob = entry
             .data
@@ -219,7 +252,24 @@ pub fn parse_met_norway_json(
             .as_ref()
             .and_then(|p| p.details.as_ref())
             .and_then(|d| d.probability_of_precipitation)
-            .map(|v| v.round().clamp(0.0, 100.0) as u8);
+            .or_else(|| {
+                entry
+                    .data
+                    .next_6_hours
+                    .as_ref()
+                    .and_then(|p| p.details.as_ref())
+                    .and_then(|d| d.probability_of_precipitation)
+            })
+            .or_else(|| {
+                entry
+                    .data
+                    .next_12_hours
+                    .as_ref()
+                    .and_then(|p| p.details.as_ref())
+                    .and_then(|d| d.probability_of_precipitation)
+            })
+            .map(|v| v.round().clamp(0.0, 100.0) as u8)
+            .or_else(|| Some(estimate_precip_prob(p_mm, wc)));
         let w_kmh = det.wind_speed.unwrap_or(0.0) * 3.6;
         let g_kmh = det.wind_speed_of_gust.unwrap_or(det.wind_speed.unwrap_or(0.0)) * 3.6;
         let hum = det.relative_humidity.unwrap_or(0.0).round().clamp(0.0, 100.0) as u8;
@@ -379,7 +429,22 @@ mod tests {
         assert_eq!(w.condition, WeatherCondition::Rain);
         assert_eq!(w.hourly.len(), 2);
         assert_eq!(w.daily.len(), 2);
+        assert_eq!(w.hourly[0].precip_prob, Some(65), "0.4mm rain should estimate 65% when provider omits probability");
+        assert_eq!(w.hourly[1].precip_prob, Some(0));
         assert_eq!(met_symbol_to_wmo("clearsky_night"), (0, false));
         assert_eq!(met_symbol_to_wmo("heavyrainandthunder"), (95, true));
+    }
+
+    #[test]
+    fn estimate_precip_prob_scales_with_amount_and_wmo() {
+        assert_eq!(estimate_precip_prob(0.0, 0), 0);
+        assert_eq!(estimate_precip_prob(0.0, 61), 40);
+        assert_eq!(estimate_precip_prob(0.0, 63), 60);
+        assert_eq!(estimate_precip_prob(0.0, 95), 75);
+        assert_eq!(estimate_precip_prob(0.05, 3), 25);
+        assert_eq!(estimate_precip_prob(0.2, 3), 45);
+        assert_eq!(estimate_precip_prob(0.6, 3), 65);
+        assert_eq!(estimate_precip_prob(1.5, 3), 80);
+        assert_eq!(estimate_precip_prob(3.2, 3), 90);
     }
 }

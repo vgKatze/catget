@@ -64,9 +64,9 @@ jobs:
       - name: Generate SHA256SUMS.txt
         shell: pwsh
         run: |
-          $setupPath = "dist\TaskbarWidgets-Setup.exe"
+          $setupPath = "dist\Catget-Setup.exe"
           $hash = (Get-FileHash -Path $setupPath -Algorithm SHA256).Hash.ToLowerInvariant()
-          $content = "$hash  TaskbarWidgets-Setup.exe`n"
+          $content = "$hash  Catget-Setup.exe`n"
           [System.IO.File]::WriteAllText((Join-Path (Get-Location) "dist\SHA256SUMS.txt"), $content, [System.Text.UTF8Encoding]::new($false))
           Write-Host "SHA256: $hash"
 
@@ -74,9 +74,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag || github.ref_name }}
-          name: Taskbar Widgets ${{ inputs.tag || github.ref_name }}
+          name: Catget ${{ inputs.tag || github.ref_name }}
           generate_release_notes: true
           make_latest: true
           files: |
-            dist/TaskbarWidgets-Setup.exe
+            dist/Catget-Setup.exe
             dist/SHA256SUMS.txt

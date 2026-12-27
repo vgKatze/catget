@@ -376,17 +376,24 @@ pub fn parse_forecast_json(
         .map(|h| {
             let count = h.time.len().min(h.temperature_2m.len()).min(48);
             (0..count)
-                .map(|i| HourlyForecastItem {
-                    time: h.time[i].clone(),
-                    temp: h.temperature_2m[i],
-                    weather_code: h.weather_code.get(i).and_then(|v| *v).unwrap_or(code),
-                    is_day: h.is_day.get(i).and_then(|v| *v).unwrap_or(1) != 0,
-                    precip_prob: h
+                .map(|i| {
+                    let h_code = h.weather_code.get(i).and_then(|v| *v).unwrap_or(code);
+                    let h_mm = h.precipitation.get(i).and_then(|v| *v).unwrap_or(0.0);
+                    let h_prob = h
                         .precipitation_probability
                         .get(i)
                         .and_then(|v| *v)
-                        .map(|p| p.round().clamp(0.0, 100.0) as u8),
-                    precip_mm: h.precipitation.get(i).and_then(|v| *v).unwrap_or(0.0),
+                        .map(|p| p.round().clamp(0.0, 100.0) as u8)
+                        .or_else(|| {
+                            Some(crate::weather::met_norway::estimate_precip_prob(h_mm, h_code))
+                        });
+                    HourlyForecastItem {
+                        time: h.time[i].clone(),
+                        temp: h.temperature_2m[i],
+                        weather_code: h_code,
+                        is_day: h.is_day.get(i).and_then(|v| *v).unwrap_or(1) != 0,
+                        precip_prob: h_prob,
+                        precip_mm: h_mm,
                     wind_speed_kmh: h
                         .wind_speed_10m
                         .get(i)
@@ -405,11 +412,12 @@ pub fn parse_forecast_json(
                         .round()
                         .clamp(0.0, 100.0) as u8,
                     uv_index: h.uv_index.get(i).and_then(|v| *v).unwrap_or(0.0),
-                    pressure_hpa: h
-                        .pressure_msl
-                        .get(i)
-                        .and_then(|v| *v)
-                        .unwrap_or(cur_pressure),
+                        pressure_hpa: h
+                            .pressure_msl
+                            .get(i)
+                            .and_then(|v| *v)
+                            .unwrap_or(cur_pressure),
+                    }
                 })
                 .collect()
         })

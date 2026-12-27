@@ -130,6 +130,7 @@ export interface UpdateState {
 export interface SettingsStatePayload {
   config: Config;
   resolved_theme: ResolvedTheme;
+  backdrop_supported?: boolean;
   move_mode: boolean;
   accent_rgb: [number, number, number];
   version: string;

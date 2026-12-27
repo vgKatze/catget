@@ -1,7 +1,22 @@
 # Changelog
 
-All notable user-facing changes to **Taskbar Widgets** are documented in this file.
+All notable user-facing changes to **Catget** (formerly Taskbar Widgets) are documented in this file.
 This project follows [Semantic Versioning](https://semver.org/).
+
+## [0.4.0] - 2026-12-27
+
+### Added
+- **Catget Rebrand & New Icon:** Renamed the application, binaries (`catget.exe`, `Catget-Setup.exe`), registry keys, and GitHub repository (`vgKatze/catget`, public) with a minimalist obsidian-plum black cat icon on rose-blush Liquid Glass. Includes automatic one-time migration from legacy `taskbar-widgets` configuration.
+- **Living Liquid Glass Settings UI:** Completely redesigned Settings on native Windows 11 Desktop Acrylic/Mica backdrop with floating glass navigation rail, `1px` masked specular rim highlights, shared Rust/React spring physics (`visualDuration` + `bounce`), and minimal distraction-free layout.
+- **Live GPU Frosted Weather Cards:** Atmospheric sky gradients and animated rain/snow particles render on the back layer behind a half-res `CLSID_D2D1GaussianBlur` frosted glass pass across Overview, all 8 detail screens, and sticky headers.
+
+### Improved & Fixed
+- **Weather Click & Transition Border Bug:** Fixed oversized pill-shaped click ripples and unclipped static outlines during card presses and screen transitions.
+- **Hourly Precipitation Probability:** Switched MET Norway to the `complete` endpoint, added calibrated rainfall/WMO probability fallback when providers omit percentages, and centered hourly droplet indicators cleanly.
+- **Weather Flyout Layout:** Removed the verbose summary sentence from the hourly card for a cleaner, more spacious forecast view.
+- **Frosted Music Flyout:** Tuned translucent smoked-glass opacity, album-art glow intensity, and inner lyrics card frosting for crisp text readability in both Dark and Light themes.
+- **Settings UX Polish:** Removed verbose option/header descriptions, simplified sidebar footer to show version cleanly, renamed EQ labels to Visualizer, and moved **Resync Spotify** to an animated top-right refresh button with hover tooltip.
+- **GitHub Auto-Updater HTTP 404 Fix:** Made `vgKatze/catget` public and updated updater asset resolution so in-app update checks work without authentication.
 
 ## [0.3.0] - 2026-12-27
 

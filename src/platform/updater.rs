@@ -7,8 +7,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
-pub const GITHUB_REPO: &str = "vgKatze/taskbar-widgets";
-const SETUP_ASSET_NAME: &str = "TaskbarWidgets-Setup.exe";
+pub const GITHUB_REPO: &str = "vgKatze/catget";
+const SETUP_ASSET_NAME: &str = "Catget-Setup.exe";
+const LEGACY_SETUP_ASSET_NAME: &str = "TaskbarWidgets-Setup.exe";
 const SHA256SUMS_ASSET_NAME: &str = "SHA256SUMS.txt";
 const RELEASE_NOTES_MAX_CHARS: usize = 400;
 
@@ -262,7 +263,7 @@ fn format_utc_now() -> String {
 
 fn format_http_error(context: &str, status: StatusCode) -> String {
     match status {
-        StatusCode::NOT_FOUND => format!("{context}: release not found (HTTP 404)"),
+        StatusCode::NOT_FOUND => format!("{context}: no published release found (HTTP 404)"),
         StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => {
             format!("{context}: rate limited or access denied (HTTP {})", status.as_u16())
         }
@@ -293,7 +294,7 @@ pub fn spawn_update_service(
         let mut state = UpdateState::initial(&current_version);
         let client = match reqwest::Client::builder()
             .timeout(Duration::from_secs(20))
-            .user_agent(format!("TaskbarWidgets/{current_version}"))
+            .user_agent(format!("Catget/{current_version}"))
             .build()
         {
             Ok(client) => client,
@@ -416,6 +417,18 @@ async fn perform_check(
         .assets
         .iter()
         .find(|a| a.name.eq_ignore_ascii_case(SETUP_ASSET_NAME))
+        .or_else(|| {
+            release
+                .assets
+                .iter()
+                .find(|a| a.name.eq_ignore_ascii_case(LEGACY_SETUP_ASSET_NAME))
+        })
+        .or_else(|| {
+            release
+                .assets
+                .iter()
+                .find(|a| a.name.to_ascii_lowercase().ends_with("-setup.exe"))
+        })
         .map(|a| a.browser_download_url.clone());
     let sha256_url = release
         .assets
@@ -492,10 +505,19 @@ async fn perform_install(
                 }
             };
         let sums_text = String::from_utf8_lossy(&sums_bytes);
-        let Some(expected) = parse_sha256sums(&sums_text, SETUP_ASSET_NAME) else {
+        let asset_name = download_url
+            .rsplit('/')
+            .next()
+            .and_then(|s| s.split('?').next())
+            .filter(|s| !s.is_empty())
+            .unwrap_or(SETUP_ASSET_NAME);
+        let Some(expected) = parse_sha256sums(&sums_text, asset_name)
+            .or_else(|| parse_sha256sums(&sums_text, SETUP_ASSET_NAME))
+            .or_else(|| parse_sha256sums(&sums_text, LEGACY_SETUP_ASSET_NAME))
+        else {
             state.status = UpdateStatusKind::Error;
             state.error = Some(format!(
-                "Checksum file missing entry for {SETUP_ASSET_NAME}"
+                "Checksum file missing entry for {asset_name}"
             ));
             on_state(state.clone());
             return;
@@ -561,7 +583,7 @@ fn write_temp_installer(bytes: &[u8]) -> Result<PathBuf, String> {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
-    let dir = std::env::temp_dir().join(format!("taskbar-widgets-update-{unix_secs}"));
+    let dir = std::env::temp_dir().join(format!("catget-update-{unix_secs}"));
     std::fs::create_dir_all(&dir)
         .map_err(|err| format!("Failed to create temporary update folder: {err}"))?;
     let path = dir.join(SETUP_ASSET_NAME);
@@ -612,20 +634,27 @@ mod tests {
         let content = "\
             # Release checksums\n\
             0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef  other-file.zip\n\
-            AABBCCDDEEFF00112233445566778899AABBCCDDEEFF00112233445566778899 *dist/TaskbarWidgets-Setup.exe\n";
+            AABBCCDDEEFF00112233445566778899AABBCCDDEEFF00112233445566778899 *dist/Catget-Setup.exe\n";
         assert_eq!(
-            parse_sha256sums(content, "TaskbarWidgets-Setup.exe"),
+            parse_sha256sums(content, "Catget-Setup.exe"),
             Some("aabbccddeeff00112233445566778899aabbccddeeff00112233445566778899".to_string())
         );
 
-        let plain = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  TaskbarWidgets-Setup.exe\n";
+        let plain = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  Catget-Setup.exe\n";
         assert_eq!(
-            parse_sha256sums(plain, "TaskbarWidgets-Setup.exe"),
+            parse_sha256sums(plain, "Catget-Setup.exe"),
+            Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_string())
+        );
+
+        // Transitional legacy asset name support
+        let legacy = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  TaskbarWidgets-Setup.exe\n";
+        assert_eq!(
+            parse_sha256sums(legacy, LEGACY_SETUP_ASSET_NAME),
             Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad".to_string())
         );
 
         assert_eq!(parse_sha256sums(plain, "Missing.exe"), None);
-        assert_eq!(parse_sha256sums("not-a-valid-hash  TaskbarWidgets-Setup.exe", "TaskbarWidgets-Setup.exe"), None);
+        assert_eq!(parse_sha256sums("not-a-valid-hash  Catget-Setup.exe", "Catget-Setup.exe"), None);
     }
 
     #[test]

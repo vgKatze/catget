@@ -7,13 +7,18 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Graphics::Direct2D::Common::{
-    D2D1_COLOR_F, D2D1_GRADIENT_STOP, D2D_POINT_2F, D2D_RECT_F,
+    D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F, D2D1_COMPOSITE_MODE_SOURCE_OVER,
+    D2D1_GRADIENT_STOP, D2D1_PIXEL_FORMAT, D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_U,
 };
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1BitmapBrush1, ID2D1DeviceContext, D2D1_BITMAP_BRUSH_PROPERTIES1,
-    D2D1_BRUSH_PROPERTIES, D2D1_EXTEND_MODE_CLAMP, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+    CLSID_D2D1GaussianBlur, ID2D1Bitmap1, ID2D1BitmapBrush1, ID2D1DeviceContext, ID2D1Effect,
+    D2D1_BITMAP_BRUSH_PROPERTIES1, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
+    D2D1_BRUSH_PROPERTIES, D2D1_EXTEND_MODE_CLAMP, D2D1_GAUSSIANBLUR_OPTIMIZATION_SPEED,
+    D2D1_GAUSSIANBLUR_PROP_BORDER_MODE, D2D1_GAUSSIANBLUR_PROP_OPTIMIZATION,
+    D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
     D2D1_INTERPOLATION_MODE_LINEAR, D2D1_ROUNDED_RECT,
 };
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 
 #[allow(dead_code)]
 const SHARP_MAX_DIM: u32 = 1120;
@@ -274,12 +279,182 @@ struct LoadedWeatherScene {
     blurred_h: f32,
 }
 
+struct LiveBackdropCache {
+    phys_w: u32,
+    phys_h: u32,
+    dpi_bits: u32,
+    sharp_bmp: ID2D1Bitmap1,
+    blur_bmp: ID2D1Bitmap1,
+    sharp_brush: ID2D1BitmapBrush1,
+    blur_brush: ID2D1BitmapBrush1,
+    blur_effect: ID2D1Effect,
+}
+
 #[derive(Default)]
 pub struct WeatherSceneCache {
     current: Option<LoadedWeatherScene>,
     previous: Option<(LoadedWeatherScene, f32)>,
     /// Bounded 3-slot LRU of previously uploaded GPU scenes so reverting conditions never re-decodes.
     lru: VecDeque<LoadedWeatherScene>,
+    /// GPU-resident live back-layer render target + half-res Gaussian-blurred frosted copy.
+    live_backdrop: Option<LiveBackdropCache>,
+}
+
+impl WeatherSceneCache {
+    /// Renders the live weather back-layer (sky gradient + volumetric orbs + rain/snow particles)
+    /// into a full-res GPU bitmap, generates a half-res Gaussian-blurred frosted copy, and returns
+    /// `(sharp_brush, blur_brush, blur_scale_x, blur_scale_y)`.
+    /// MUST be called BEFORE the swapchain's `ctx.BeginDraw()`.
+    pub fn render_live_backdrop<F>(
+        &mut self,
+        ctx: &ID2D1DeviceContext,
+        w_dip: f32,
+        h_dip: f32,
+        dpi: f32,
+        draw_back_layer: F,
+    ) -> Result<Option<(ID2D1BitmapBrush1, ID2D1BitmapBrush1, f32, f32)>>
+    where
+        F: FnOnce(&ID2D1DeviceContext),
+    {
+        let dpi_clamped = dpi.max(72.0);
+        let scale = dpi_clamped / 96.0;
+        let phys_w = (w_dip * scale).round().max(1.0) as u32;
+        let phys_h = (h_dip * scale).round().max(1.0) as u32;
+        let dpi_bits = dpi_clamped.to_bits();
+
+        let needs_rebuild = match self.live_backdrop.as_ref() {
+            Some(lb) => lb.phys_w != phys_w || lb.phys_h != phys_h || lb.dpi_bits != dpi_bits,
+            None => true,
+        };
+        if needs_rebuild {
+            let blur_w = (phys_w / 2).max(1);
+            let blur_h = (phys_h / 2).max(1);
+            let props = D2D1_BITMAP_PROPERTIES1 {
+                pixelFormat: D2D1_PIXEL_FORMAT {
+                    format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                    alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+                },
+                dpiX: dpi_clamped,
+                dpiY: dpi_clamped,
+                bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+                ..Default::default()
+            };
+            let brush_props = D2D1_BITMAP_BRUSH_PROPERTIES1 {
+                extendModeX: D2D1_EXTEND_MODE_CLAMP,
+                extendModeY: D2D1_EXTEND_MODE_CLAMP,
+                interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR,
+            };
+            let sharp_bmp = unsafe {
+                ctx.CreateBitmap(D2D_SIZE_U { width: phys_w, height: phys_h }, None, 0, &props)?
+            };
+            let blur_bmp = unsafe {
+                ctx.CreateBitmap(D2D_SIZE_U { width: blur_w, height: blur_h }, None, 0, &props)?
+            };
+            let sharp_brush = unsafe {
+                ctx.CreateBitmapBrush(&sharp_bmp, Some(&brush_props), None)?
+            };
+            let blur_brush = unsafe {
+                ctx.CreateBitmapBrush(&blur_bmp, Some(&brush_props), None)?
+            };
+            let blur_effect = unsafe { ctx.CreateEffect(&CLSID_D2D1GaussianBlur)? };
+            unsafe {
+                let _ = blur_effect.SetValue(
+                    D2D1_GAUSSIANBLUR_PROP_STANDARD_DEVIATION.0 as u32,
+                    windows::Win32::Graphics::Direct2D::D2D1_PROPERTY_TYPE_FLOAT,
+                    &7.5f32.to_le_bytes(),
+                );
+                let _ = blur_effect.SetValue(
+                    D2D1_GAUSSIANBLUR_PROP_BORDER_MODE.0 as u32,
+                    windows::Win32::Graphics::Direct2D::D2D1_PROPERTY_TYPE_ENUM,
+                    &1u32.to_le_bytes(), // D2D1_BORDER_MODE_HARD = 1
+                );
+                let _ = blur_effect.SetValue(
+                    D2D1_GAUSSIANBLUR_PROP_OPTIMIZATION.0 as u32,
+                    windows::Win32::Graphics::Direct2D::D2D1_PROPERTY_TYPE_ENUM,
+                    &(D2D1_GAUSSIANBLUR_OPTIMIZATION_SPEED.0 as u32).to_le_bytes(),
+                );
+            }
+            self.live_backdrop = Some(LiveBackdropCache {
+                phys_w,
+                phys_h,
+                dpi_bits,
+                sharp_bmp,
+                blur_bmp,
+                sharp_brush,
+                blur_brush,
+                blur_effect,
+            });
+        }
+
+        let Some(lb) = self.live_backdrop.as_ref() else {
+            return Ok(None);
+        };
+        let prev_target = unsafe { ctx.GetTarget().ok() };
+
+        // 1. Render sharp animated back-layer (sky + orbs + raindrops/snow)
+        unsafe {
+            ctx.SetTarget(&lb.sharp_bmp);
+            ctx.BeginDraw();
+            ctx.SetTransform(&Matrix3x2::identity());
+            ctx.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
+        }
+        draw_back_layer(ctx);
+        let end1 = unsafe { ctx.EndDraw(None, None) };
+
+        // 2. Half-res GPU Gaussian blur pass for authentic frosted glass behind cards
+        let blur_w = (lb.phys_w / 2).max(1) as f32;
+        let blur_h = (lb.phys_h / 2).max(1) as f32;
+        let inv_sx = blur_w / lb.phys_w as f32;
+        let inv_sy = blur_h / lb.phys_h as f32;
+        let end2 = if end1.is_ok() {
+            unsafe {
+                lb.blur_effect.SetInput(0, &lb.sharp_bmp, false);
+                ctx.SetTarget(&lb.blur_bmp);
+                ctx.BeginDraw();
+                ctx.SetTransform(&Matrix3x2 {
+                    M11: inv_sx,
+                    M12: 0.0,
+                    M21: 0.0,
+                    M22: inv_sy,
+                    M31: 0.0,
+                    M32: 0.0,
+                });
+                ctx.Clear(Some(&D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.0 }));
+                if let Ok(blur_out) = lb.blur_effect.GetOutput() {
+                    ctx.DrawImage(
+                        &blur_out,
+                        None,
+                        None,
+                        D2D1_INTERPOLATION_MODE_LINEAR,
+                        D2D1_COMPOSITE_MODE_SOURCE_OVER,
+                    );
+                }
+                let r = ctx.EndDraw(None, None);
+                lb.blur_effect.SetInput(0, None, false);
+                r
+            }
+        } else {
+            end1
+        };
+
+        // Always restore original swapchain target
+        unsafe {
+            ctx.SetTarget(prev_target.as_ref());
+            ctx.SetTransform(&Matrix3x2::identity());
+        }
+
+        if end2.is_err() {
+            return Ok(None);
+        }
+        let scale_x = lb.phys_w as f32 / blur_w;
+        let scale_y = lb.phys_h as f32 / blur_h;
+        Ok(Some((
+            lb.sharp_brush.clone(),
+            lb.blur_brush.clone(),
+            scale_x,
+            scale_y,
+        )))
+    }
 }
 
 #[allow(dead_code)]

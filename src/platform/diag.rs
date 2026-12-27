@@ -6,7 +6,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 const MAX_STARTUP_LOG_BYTES: u64 = 256 * 1024;
 
 pub fn log_dir() -> Option<PathBuf> {
-    std::env::var_os("LOCALAPPDATA").map(|local| PathBuf::from(local).join("taskbar-widgets"))
+    std::env::var_os("LOCALAPPDATA").map(|local| PathBuf::from(local).join("catget"))
 }
 
 fn unix_secs() -> u64 {
@@ -16,7 +16,7 @@ fn unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// Appends a timestamped line to `%LOCALAPPDATA%\taskbar-widgets\startup.log`.
+/// Appends a timestamped line to `%LOCALAPPDATA%\catget\startup.log`.
 /// Auto-rotates (truncates) when the file exceeds 256 KB.
 pub fn log_startup(msg: &str) {
     let Some(dir) = log_dir() else {

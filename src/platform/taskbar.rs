@@ -1058,7 +1058,7 @@ fn collect_occupied_via_uia(
         if let Ok(cls) = unsafe { el.CurrentClassName() } {
             let cls_s = cls.to_string();
             let lower = cls_s.to_ascii_lowercase();
-            if cls_s == "TaskbarWidgets.WidgetWindow"
+            if cls_s == "Catget.WidgetWindow" || cls_s == "TaskbarWidgets.WidgetWindow"
                 || lower.contains("menu")
                 || lower.contains("popup")
                 || lower.contains("flyout")

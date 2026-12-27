@@ -167,7 +167,7 @@ enum InstanceAcquire {
 
 impl SingleInstanceGuard {
     fn acquire() -> InstanceAcquire {
-        match unsafe { CreateMutexW(None, false, w!("Local\\TaskbarWidgets.SingleInstance")) } {
+        match unsafe { CreateMutexW(None, false, w!("Local\\Catget.SingleInstance")) } {
             Ok(handle) => {
                 if unsafe { GetLastError() } == ERROR_ALREADY_EXISTS {
                     unsafe {
@@ -355,7 +355,7 @@ fn show_error_message_box(title: &str, body: &str) {
 fn signal_existing_instance_to_open_settings() -> bool {
     let mut existing = HWND::default();
     for attempt in 0..15 {
-        if let Ok(h) = unsafe { FindWindowW(HOST_CLASS_NAME, w!("TaskbarWidgets Host")) } {
+        if let Ok(h) = unsafe { FindWindowW(HOST_CLASS_NAME, w!("Catget Host")) } {
             if !h.0.is_null() {
                 existing = h;
                 break;
@@ -446,7 +446,7 @@ fn run() -> Result<()> {
 
     // Set explicit AppUserModelID matching the Start Menu shortcut so Taskbar/Search group cleanly.
     unsafe {
-        let _ = SetCurrentProcessExplicitAppUserModelID(w!("Avenox.TaskbarWidgets"));
+        let _ = SetCurrentProcessExplicitAppUserModelID(w!("vgKatze.Catget"));
     }
 
     // Headless CLI verification: --test-lyrics "Artist|Title|DurationSecs"
@@ -477,7 +477,7 @@ fn run() -> Result<()> {
                 if interactive_launch {
                     let _ = signal_existing_instance_to_open_settings();
                 }
-                info!("Another instance of taskbar-widgets is already running; exiting");
+                info!("Another instance of catget is already running; exiting");
                 return Ok(());
             }
             InstanceAcquire::Error(err) => {
@@ -502,7 +502,7 @@ fn run() -> Result<()> {
     let (config, config_path) = Config::load_or_create().context("Config::load_or_create")?;
     let theme = detect_taskbar_theme(config.general.theme);
     let initial_lang = config.general.language;
-    info!(config_path = %config_path.display(), ?theme, ?initial_lang, ?dpi_awareness, smoke_test, "Starting taskbar-widgets");
+    info!(config_path = %config_path.display(), ?theme, ?initial_lang, ?dpi_awareness, smoke_test, "Starting catget");
 
     PENDING_LAYOUT.get_or_init(|| Mutex::new(None));
     PENDING_MEDIA.get_or_init(|| Mutex::new(None));
@@ -535,23 +535,23 @@ fn run() -> Result<()> {
 
     let initial_tb = find_primary_taskbar_hwnd();
     let weather_hwnd =
-        create_widget_window(w!("TaskbarWidgets - Weather"), false, initial_tb)
+        create_widget_window(w!("Catget - Weather"), false, initial_tb)
             .context("create_widget_window(Weather)")?;
     let music_hwnd =
-        create_widget_window(w!("TaskbarWidgets - Music"), true, initial_tb)
+        create_widget_window(w!("Catget - Music"), true, initial_tb)
             .context("create_widget_window(Music)")?;
     let weather_init_w = (WEATHER_FLYOUT_W_DIP + 2.0 * FLYOUT_SHADOW_PAD_DIP) as i32;
     let weather_init_h = (WEATHER_FLYOUT_H_DIP + 2.0 * FLYOUT_SHADOW_PAD_DIP) as i32;
     let music_init_w = (MUSIC_FLYOUT_W_DIP + 2.0 * FLYOUT_SHADOW_PAD_DIP) as i32;
     let music_init_h = (MUSIC_FLYOUT_H_DIP + 2.0 * FLYOUT_SHADOW_PAD_DIP) as i32;
     let weather_flyout_hwnd = create_flyout_window(
-        w!("TaskbarWidgets - Weather Flyout"),
+        w!("Catget - Weather Flyout"),
         weather_init_w,
         weather_init_h,
     )
     .context("create_flyout_window(Weather)")?;
     let music_flyout_hwnd = create_flyout_window(
-        w!("TaskbarWidgets - Music Flyout"),
+        w!("Catget - Music Flyout"),
         music_init_w,
         music_init_h,
     )
@@ -998,7 +998,7 @@ fn run() -> Result<()> {
         unsafe { CoUninitialize() };
     }
 
-    info!("taskbar-widgets exited cleanly");
+    info!("catget exited cleanly");
     Ok(())
 }
 
@@ -2013,9 +2013,16 @@ fn build_settings_payload(rt: &UiRuntime) -> SettingsStatePayload {
     let weather_first_when_adjacent =
         rt.state.layout.weather_adjacency == AdjacencySide::RightNeighbor;
 
+    let backdrop_supported = rt
+        .settings_host
+        .as_ref()
+        .map(|h| h.backdrop_supported)
+        .unwrap_or(false);
+
     SettingsStatePayload {
         config: rt.state.config.clone(),
         resolved_theme: theme_as_str(rt.state.theme),
+        backdrop_supported,
         move_mode: rt.state.move_mode,
         accent_rgb: [ar, ag, ab],
         version: env!("CARGO_PKG_VERSION"),
@@ -2123,7 +2130,7 @@ fn open_settings_window(rt: &mut UiRuntime) {
     close_active_flyout(rt, false);
     if let Some(host) = rt.settings_host.as_ref() {
         let hwnd = host.hwnd;
-        apply_settings_titlebar_theme(hwnd, rt.state.theme);
+        let _ = apply_settings_titlebar_theme(hwnd, rt.state.theme);
         let focused = focus_settings_window(hwnd);
         sync_settings_webview(rt);
         diag::log_startup(&format!(
@@ -2146,12 +2153,12 @@ fn open_settings_window(rt: &mut UiRuntime) {
             diag::log_error("Failed to create Settings window", &e);
             error!("Failed to create Settings window: {e:#}");
             if !rt.state.smoke_test && !rt.bench_active {
-                show_error_message_box("Taskbar Widgets", &format!("Failed to create Settings window:\n{e:#}"));
+                show_error_message_box("Catget", &format!("Failed to create Settings window:\n{e:#}"));
             }
             return;
         }
     };
-    apply_settings_titlebar_theme(hwnd, rt.state.theme);
+    let backdrop_supported = apply_settings_titlebar_theme(hwnd, rt.state.theme);
 
     // Show immediately in interactive mode while Start Menu foreground permission is fresh.
     // WM_ERASEBKGND paints exact theme background (#161618 / #F2F2F7) so there is zero white flash.
@@ -2169,10 +2176,12 @@ fn open_settings_window(rt: &mut UiRuntime) {
         payload: build_settings_payload(rt),
     })
     .unwrap_or_else(|_| "{}".to_string());
-    let initial_payload_json = serde_json::to_string(&build_settings_payload(rt))
+    let mut initial_payload = build_settings_payload(rt);
+    initial_payload.backdrop_supported = backdrop_supported;
+    let initial_payload_json = serde_json::to_string(&initial_payload)
         .unwrap_or_else(|_| "null".to_string());
     let notify_hwnd = rt.host_hwnd.0 as isize;
-    match SettingsWebViewHost::open(hwnd, rt.state.theme, &initial_payload_json, move |body| {
+    match SettingsWebViewHost::open(hwnd, rt.state.theme, backdrop_supported, &initial_payload_json, move |body| {
         if let Some(slot) = PENDING_SETTINGS_IPC.get() {
             if let Ok(mut queue) = slot.lock() {
                 queue.push(body);
@@ -2214,8 +2223,8 @@ fn open_settings_window(rt: &mut UiRuntime) {
             destroy_settings_window(hwnd);
             if !rt.state.smoke_test && !rt.bench_active {
                 show_error_message_box(
-                    "Taskbar Widgets — Settings Error",
-                    &format!("Could not open Settings (WebView2):\n{e:#}\n\nCheck %LOCALAPPDATA%\\taskbar-widgets\\startup.log"),
+                    "Catget — Settings Error",
+                    &format!("Could not open Settings (WebView2):\n{e:#}\n\nCheck %LOCALAPPDATA%\\catget\\startup.log"),
                 );
             }
         }
@@ -2625,7 +2634,7 @@ fn ensure_embedded_widgets_valid_and_parented(rt: &mut UiRuntime, tb_hwnd: HWND)
     let mut own_changed = false;
 
     if !is_valid_window(rt.weather_hwnd) {
-        if let Ok(hwnd) = create_widget_window(w!("TaskbarWidgets - Weather"), false, Some(tb_hwnd))
+        if let Ok(hwnd) = create_widget_window(w!("Catget - Weather"), false, Some(tb_hwnd))
         {
             rt.weather_hwnd = hwnd;
             if let Ok(surf) = WidgetSurface::new(&rt.gfx, hwnd, 110, 40, 96) {
@@ -2642,7 +2651,7 @@ fn ensure_embedded_widgets_valid_and_parented(rt: &mut UiRuntime, tb_hwnd: HWND)
     }
 
     if !is_valid_window(rt.music_hwnd) {
-        if let Ok(hwnd) = create_widget_window(w!("TaskbarWidgets - Music"), true, Some(tb_hwnd)) {
+        if let Ok(hwnd) = create_widget_window(w!("Catget - Music"), true, Some(tb_hwnd)) {
             rt.music_hwnd = hwnd;
             if let Ok(surf) = WidgetSurface::new(&rt.gfx, hwnd, 260, 40, 96) {
                 rt.music_surface = surf;
@@ -2813,12 +2822,12 @@ fn reconcile_secondary_widgets(rt: &mut UiRuntime, secondary: &[(TaskbarSnapshot
         }
         if idx >= rt.secondary_widgets.len() {
             let Ok(w_hwnd) =
-                create_widget_window(w!("TaskbarWidgets - Weather"), false, Some(tb_hwnd))
+                create_widget_window(w!("Catget - Weather"), false, Some(tb_hwnd))
             else {
                 continue;
             };
             let Ok(m_hwnd) =
-                create_widget_window(w!("TaskbarWidgets - Music"), true, Some(tb_hwnd))
+                create_widget_window(w!("Catget - Music"), true, Some(tb_hwnd))
             else {
                 unsafe { let _ = DestroyWindow(w_hwnd); }
                 continue;
@@ -5351,7 +5360,17 @@ unsafe extern "system" fn settings_wnd_proc(
                         .and_then(|g| g.as_ref().map(|rt| rt.state.theme))
                 })
                 .unwrap_or(ResolvedTheme::Dark);
-            paint_settings_bg(hwnd, HDC(wparam.0 as *mut _), theme);
+            let backdrop_supported = UI_RUNTIME
+                .with(|cell| {
+                    cell.try_borrow()
+                        .ok()
+                        .and_then(|g| {
+                            g.as_ref()
+                                .and_then(|rt| rt.settings_host.as_ref().map(|h| h.backdrop_supported))
+                        })
+                })
+                .unwrap_or(false);
+            paint_settings_bg(hwnd, HDC(wparam.0 as *mut _), theme, backdrop_supported);
             LRESULT(1)
         }
 

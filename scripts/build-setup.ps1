@@ -32,8 +32,8 @@ if (Test-Path $cargoBin) {
 
 Push-Location $ProjectRoot
 try {
-    Remove-Item Env:TASKBAR_WIDGETS_PAYLOAD -ErrorAction SilentlyContinue
-    Remove-Item Env:TASKBAR_WIDGETS_WV2_LOADER -ErrorAction SilentlyContinue
+    Remove-Item Env:CATGET_PAYLOAD -ErrorAction SilentlyContinue
+    Remove-Item Env:CATGET_WV2_LOADER -ErrorAction SilentlyContinue
 
     # 1. Settings UI (TypeScript check + Vite single-file bundle)
     if (-not $SkipUi) {
@@ -61,13 +61,13 @@ try {
     }
 
     # 2. Main binary (release)
-    Write-Host "2/4 Building taskbar-widgets (Release)..." -ForegroundColor Cyan
-    cargo build --release --bin taskbar-widgets
+    Write-Host "2/4 Building catget (Release)..." -ForegroundColor Cyan
+    cargo build --release --bin catget
     if ($LASTEXITCODE -ne 0) {
-        throw "cargo build --release --bin taskbar-widgets failed with exit code $LASTEXITCODE"
+        throw "cargo build --release --bin catget failed with exit code $LASTEXITCODE"
     }
 
-    $AppExe = Join-Path $ProjectRoot "target\release\taskbar-widgets.exe"
+    $AppExe = Join-Path $ProjectRoot "target\release\catget.exe"
     if (-not (Test-Path $AppExe) -or -not (Test-PeX64 -Path $AppExe)) {
         throw "Expected valid x64 binary not found: $AppExe"
     }
@@ -90,18 +90,18 @@ try {
     Write-Host "  WV2 SHA256: $Wv2Hash ($($Wv2Loader.FullName))" -ForegroundColor DarkGray
 
     # 4. Setup installer with fresh embedded app + x64 WebView2Loader.dll
-    Write-Host "4/4 Building taskbar-widgets-setup with embedded payloads..." -ForegroundColor Cyan
-    $env:TASKBAR_WIDGETS_PAYLOAD = $AppExe
-    $env:TASKBAR_WIDGETS_WV2_LOADER = $Wv2BesideExe
-    cargo build --release --bin taskbar-widgets-setup
+    Write-Host "4/4 Building catget-setup with embedded payloads..." -ForegroundColor Cyan
+    $env:CATGET_PAYLOAD = $AppExe
+    $env:CATGET_WV2_LOADER = $Wv2BesideExe
+    cargo build --release --bin catget-setup
     if ($LASTEXITCODE -ne 0) {
-        throw "cargo build --release --bin taskbar-widgets-setup failed with exit code $LASTEXITCODE"
+        throw "cargo build --release --bin catget-setup failed with exit code $LASTEXITCODE"
     }
 
     $DistDir = Join-Path $ProjectRoot "dist"
     New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
-    $SetupSrc = Join-Path $ProjectRoot "target\release\taskbar-widgets-setup.exe"
-    $SetupOut = Join-Path $DistDir "TaskbarWidgets-Setup.exe"
+    $SetupSrc = Join-Path $ProjectRoot "target\release\catget-setup.exe"
+    $SetupOut = Join-Path $DistDir "Catget-Setup.exe"
     Copy-Item -Path $SetupSrc -Destination $SetupOut -Force
 
     $SizeMb = [Math]::Round((Get-Item $SetupOut).Length / 1MB, 2)
@@ -115,7 +115,7 @@ try {
     # Optional clean install & verification
     if ($Install) {
         Write-Host ""
-        Write-Host "Installing via TaskbarWidgets-Setup.exe --install --silent..." -ForegroundColor Cyan
+        Write-Host "Installing via Catget-Setup.exe --install --silent..." -ForegroundColor Cyan
         $setupArgs = @("--install", "--silent")
         if (-not $Launch) {
             $setupArgs += "--no-launch"
@@ -125,19 +125,19 @@ try {
             throw "Installer failed with exit code $($proc.ExitCode)"
         }
 
-        $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\TaskbarWidgets"
-        $InstalledExe = Join-Path $InstallDir "taskbar-widgets.exe"
+        $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\Catget"
+        $InstalledExe = Join-Path $InstallDir "catget.exe"
         $InstalledWv2 = Join-Path $InstallDir "WebView2Loader.dll"
         $InstAppHash = (Get-FileHash -Path $InstalledExe -Algorithm SHA256).Hash
         $InstWv2Hash = (Get-FileHash -Path $InstalledWv2 -Algorithm SHA256).Hash
         if ($InstAppHash -ne $AppHash) {
-            throw "Installed taskbar-widgets.exe SHA256 mismatch! expected=$AppHash got=$InstAppHash"
+            throw "Installed catget.exe SHA256 mismatch! expected=$AppHash got=$InstAppHash"
         }
         if ($InstWv2Hash -ne $Wv2Hash) {
             throw "Installed WebView2Loader.dll SHA256 mismatch! expected=$Wv2Hash got=$InstWv2Hash"
         }
 
-        $LnkPath = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Taskbar Widgets.lnk"
+        $LnkPath = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Catget.lnk"
         if (-not (Test-Path $LnkPath)) {
             throw "Start Menu shortcut missing: $LnkPath"
         }
@@ -149,7 +149,7 @@ try {
         Write-Host "  Start:   $LnkPath -> $($sc.TargetPath) (cwd: $($sc.WorkingDirectory))"
     }
 } finally {
-    Remove-Item Env:TASKBAR_WIDGETS_PAYLOAD -ErrorAction SilentlyContinue
-    Remove-Item Env:TASKBAR_WIDGETS_WV2_LOADER -ErrorAction SilentlyContinue
+    Remove-Item Env:CATGET_PAYLOAD -ErrorAction SilentlyContinue
+    Remove-Item Env:CATGET_WV2_LOADER -ErrorAction SilentlyContinue
     Pop-Location
 }

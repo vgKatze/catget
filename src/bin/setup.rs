@@ -113,14 +113,14 @@ const EMBEDDED_WV2_LOADER: Option<&[u8]> = None;
 #[cfg(not(has_embedded_wv2_loader))]
 const EMBEDDED_WV2_SHA256: Option<&str> = None;
 
-const APP_USER_MODEL_ID: &str = "Avenox.TaskbarWidgets";
+const APP_USER_MODEL_ID: &str = "vgKatze.Catget";
 
 const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
-const APP_NAME: &str = "Taskbar Widgets";
-const APP_PUBLISHER: &str = "Avenox";
-const APP_EXE_NAME: &str = "taskbar-widgets.exe";
-const SETUP_CLASS_NAME: PCWSTR = w!("TaskbarWidgets.SetupWindow");
-const HOST_CLASS_NAME: PCWSTR = w!("TaskbarWidgets.HostWindow");
+const APP_NAME: &str = "Catget";
+const APP_PUBLISHER: &str = "vgKatze";
+const APP_EXE_NAME: &str = "catget.exe";
+const SETUP_CLASS_NAME: PCWSTR = w!("Catget.SetupWindow");
+const HOST_CLASS_NAME: PCWSTR = w!("Catget.HostWindow");
 const WM_APP_QUIT_CLEAN: u32 = 0x8000 + 36;
 const WM_APP_PROGRESS: u32 = 0x8000 + 50;
 const WM_APP_DONE: u32 = 0x8000 + 51;
@@ -128,11 +128,11 @@ const TIMER_SMOKE_EXIT: usize = 1;
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
 const RUN_SUBKEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
-const RUN_VALUE: &str = "TaskbarWidgets";
+const RUN_VALUE: &str = "Catget";
 const APP_PATHS_SUBKEY: &str =
-    r"Software\Microsoft\Windows\CurrentVersion\App Paths\taskbar-widgets.exe";
+    r"Software\Microsoft\Windows\CurrentVersion\App Paths\catget.exe";
 const UNINSTALL_SUBKEY: &str =
-    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\TaskbarWidgets";
+    r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Catget";
 
 const SETUP_W_DIP: f32 = 540.0;
 const SETUP_H_DIP: f32 = 430.0;
@@ -212,9 +212,9 @@ fn parse_cli_args(args: &[String]) -> CliArgs {
 
 fn default_install_dir() -> PathBuf {
     if let Ok(local) = std::env::var("LOCALAPPDATA") {
-        PathBuf::from(local).join("Programs").join("TaskbarWidgets")
+        PathBuf::from(local).join("Programs").join("Catget")
     } else {
-        PathBuf::from(r"C:\Program Files\TaskbarWidgets")
+        PathBuf::from(r"C:\Program Files\Catget")
     }
 }
 
@@ -225,13 +225,13 @@ fn start_menu_shortcut_path() -> Option<PathBuf> {
             .join("Windows")
             .join("Start Menu")
             .join("Programs")
-            .join("Taskbar Widgets.lnk")
+            .join("Catget.lnk")
     })
 }
 
 fn desktop_shortcut_path() -> Option<PathBuf> {
     std::env::var_os("USERPROFILE")
-        .map(|home| PathBuf::from(home).join("Desktop").join("Taskbar Widgets.lnk"))
+        .map(|home| PathBuf::from(home).join("Desktop").join("Catget.lnk"))
 }
 
 fn format_run_command(exe: &Path) -> String {
@@ -458,7 +458,7 @@ fn setup_log(msg: &str) {
     let Some(local) = std::env::var_os("LOCALAPPDATA") else {
         return;
     };
-    let dir = PathBuf::from(local).join("taskbar-widgets");
+    let dir = PathBuf::from(local).join("catget");
     let _ = fs::create_dir_all(&dir);
     let path = dir.join("setup.log");
     let truncate = fs::metadata(&path).map(|m| m.len() > 256 * 1024).unwrap_or(false);
@@ -660,13 +660,13 @@ fn resolve_app_payload() -> Result<Vec<u8>> {
         }
     }
     Err(anyhow!(
-        "Embedded taskbar-widgets.exe payload missing and no adjacent binary found"
+        "Embedded catget.exe payload missing and no adjacent binary found"
     ))
 }
 
 fn stop_running_app() {
     // 1. Ask running host window to exit gracefully so tray icon cleans up cleanly.
-    if let Ok(hwnd) = unsafe { FindWindowW(HOST_CLASS_NAME, w!("TaskbarWidgets Host")) } {
+    if let Ok(hwnd) = unsafe { FindWindowW(HOST_CLASS_NAME, w!("Catget Host")) } {
         if !hwnd.0.is_null() {
             unsafe {
                 let _ = PostMessageW(hwnd, WM_APP_QUIT_CLEAN, WPARAM(0), LPARAM(0));
@@ -844,6 +844,7 @@ fn cleanup_legacy_shortcuts() {
             .join("Start Menu")
             .join("Programs");
         let _ = fs::remove_file(programs.join("TaskbarWidgets.lnk"));
+        let _ = fs::remove_file(programs.join("Taskbar Widgets.lnk"));
         let _ = fs::remove_dir_all(programs.join("Taskbar Widgets"));
     }
 }
@@ -982,7 +983,7 @@ fn install_app(opts: &InstallOptions, lang: Lang, progress: &mut dyn FnMut(f32, 
             &lnk,
             &dest_exe,
             &opts.install_dir,
-            "Lightweight Windows taskbar widgets for Spotify (with synced lyrics) and Weather",
+            "Lightweight Windows 10/11 Liquid Glass taskbar widgets for Weather and Music with synced lyrics",
         )
         .map_err(|e| OpError::Other(format!("Failed to create Start Menu shortcut: {e}")))?;
         let lnk_len = fs::metadata(&lnk).map(|m| m.len()).unwrap_or(0);
@@ -1003,7 +1004,7 @@ fn install_app(opts: &InstallOptions, lang: Lang, progress: &mut dyn FnMut(f32, 
                 &d_lnk,
                 &dest_exe,
                 &opts.install_dir,
-                "Taskbar Widgets",
+                "Catget",
             );
         }
     }
@@ -1048,7 +1049,7 @@ fn install_app(opts: &InstallOptions, lang: Lang, progress: &mut dyn FnMut(f32, 
     notify_shell_changed();
 
     if opts.launch_after_install {
-        progress(0.96, lang.pick("Launching Taskbar Widgets...", "Taskbar Widgets başlatılıyor..."));
+        progress(0.96, lang.pick("Launching Catget...", "Catget başlatılıyor..."));
         let exe_w = to_wide(&dest_exe.to_string_lossy());
         let dir_w = to_wide(&opts.install_dir.to_string_lossy());
         unsafe {
@@ -1074,7 +1075,7 @@ fn uninstall_app(
     lang: Lang,
     progress: &mut dyn FnMut(f32, &str),
 ) -> std::result::Result<(), OpError> {
-    progress(0.15, lang.pick("Stopping Taskbar Widgets...", "Taskbar Widgets durduruluyor..."));
+    progress(0.15, lang.pick("Stopping Catget...", "Catget durduruluyor..."));
     stop_running_app();
 
     progress(0.45, lang.pick("Removing shortcuts and registry entries...", "Kısayollar ve kayıtlar temizleniyor..."));
@@ -1105,7 +1106,7 @@ fn uninstall_app(
     if purge_data {
         for var in ["APPDATA", "LOCALAPPDATA"] {
             if let Ok(base) = std::env::var(var) {
-                let d = PathBuf::from(base).join("taskbar-widgets");
+                let d = PathBuf::from(base).join("catget");
                 if d.is_dir() {
                     let _ = fs::remove_dir_all(&d);
                 }
@@ -1488,49 +1489,109 @@ fn apply_mica(hwnd: HWND, dark: bool) -> bool {
 }
 
 fn draw_app_badge(ctx: &ID2D1DeviceContext, rect: D2D_RECT_F) {
+    use windows::Win32::Graphics::Direct2D::Common::{
+        D2D1_BEZIER_SEGMENT, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_GRADIENT_STOP,
+    };
+    use windows::Win32::Graphics::Direct2D::{
+        ID2D1RenderTarget, D2D1_BRUSH_PROPERTIES, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
+        D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+    };
+
     let w = rect.right - rect.left;
     let h = rect.bottom - rect.top;
-    let r = w * 0.24;
-    if let (Ok(bg), Ok(sun), Ok(bar), Ok(rim)) = (
-        unsafe { ctx.CreateSolidColorBrush(&D2D1_COLOR_F { r: 0.14, g: 0.34, b: 0.64, a: 1.0 }, None) },
-        unsafe { ctx.CreateSolidColorBrush(&D2D1_COLOR_F { r: 1.0, g: 0.80, b: 0.24, a: 1.0 }, None) },
-        unsafe { ctx.CreateSolidColorBrush(&D2D1_COLOR_F { r: 0.96, g: 0.98, b: 1.0, a: 1.0 }, None) },
-        unsafe { ctx.CreateSolidColorBrush(&D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.25 }, None) },
-    ) {
-        let rr = D2D1_ROUNDED_RECT { rect, radiusX: r, radiusY: r };
-        unsafe {
-            ctx.FillRoundedRectangle(&rr, &bg);
-            ctx.DrawRoundedRectangle(&rr, &rim, 1.0, None);
-            ctx.FillEllipse(
-                &D2D1_ELLIPSE {
-                    point: D2D_POINT_2F {
-                        x: rect.left + w * 0.33,
-                        y: rect.top + h * 0.34,
-                    },
-                    radiusX: w * 0.15,
-                    radiusY: h * 0.15,
+    let r = w * 0.26;
+    let rr = D2D1_ROUNDED_RECT { rect, radiusX: r, radiusY: r };
+
+    // Rose-Blush Quartz diagonal gradient (#FAD4DF -> #F2A7C0 -> #D87A9E)
+    let stops = [
+        D2D1_GRADIENT_STOP {
+            position: 0.0,
+            color: D2D1_COLOR_F { r: 0.980, g: 0.831, b: 0.875, a: 1.0 },
+        },
+        D2D1_GRADIENT_STOP {
+            position: 0.52,
+            color: D2D1_COLOR_F { r: 0.949, g: 0.655, b: 0.753, a: 1.0 },
+        },
+        D2D1_GRADIENT_STOP {
+            position: 1.0,
+            color: D2D1_COLOR_F { r: 0.847, g: 0.478, b: 0.620, a: 1.0 },
+        },
+    ];
+    let bg_brush = unsafe {
+        ID2D1RenderTarget::CreateGradientStopCollection(
+            ctx,
+            &stops,
+            D2D1_GAMMA_2_2,
+            D2D1_EXTEND_MODE_CLAMP,
+        )
+        .ok()
+        .and_then(|sc| {
+            ctx.CreateLinearGradientBrush(
+                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: D2D_POINT_2F { x: rect.left, y: rect.top },
+                    endPoint: D2D_POINT_2F { x: rect.right, y: rect.bottom },
                 },
-                &sun,
-            );
-            for (fx, fh) in [(0.54, 0.22), (0.67, 0.36), (0.80, 0.17)] {
-                let bw = w * 0.085;
-                let bh = h * fh;
-                let bx = rect.left + w * fx - bw * 0.5;
-                let by = rect.top + h * 0.76 - bh;
-                ctx.FillRoundedRectangle(
-                    &D2D1_ROUNDED_RECT {
-                        rect: D2D_RECT_F {
-                            left: bx,
-                            top: by,
-                            right: bx + bw,
-                            bottom: rect.top + h * 0.76,
-                        },
-                        radiusX: bw * 0.5,
-                        radiusY: bw * 0.5,
-                    },
-                    &bar,
-                );
+                Some(&D2D1_BRUSH_PROPERTIES {
+                    opacity: 1.0,
+                    transform: Matrix3x2::identity(),
+                }),
+                &sc,
+            )
+            .ok()
+        })
+    };
+
+    if let Some(bg) = bg_brush {
+        unsafe { ctx.FillRoundedRectangle(&rr, &bg) };
+    } else if let Ok(fb) = unsafe {
+        ctx.CreateSolidColorBrush(&D2D1_COLOR_F { r: 0.949, g: 0.655, b: 0.753, a: 1.0 }, None)
+    } {
+        unsafe { ctx.FillRoundedRectangle(&rr, &fb) };
+    }
+
+    // Minimalist organic obsidian-plum black cat silhouette (#14121B)
+    let p = |x: f32, y: f32| D2D_POINT_2F {
+        x: rect.left + (x / 64.0) * w,
+        y: rect.top + (y / 64.0) * h,
+    };
+    if let (Ok(factory), Ok(cat_b), Ok(eye_b), Ok(rim_b)) = (
+        unsafe { ctx.GetFactory() },
+        unsafe { ctx.CreateSolidColorBrush(&D2D1_COLOR_F { r: 0.078, g: 0.071, b: 0.106, a: 1.0 }, None) },
+        unsafe { ctx.CreateSolidColorBrush(&D2D1_COLOR_F { r: 1.0, g: 0.957, b: 0.969, a: 0.98 }, None) },
+        unsafe { ctx.CreateSolidColorBrush(&D2D1_COLOR_F { r: 1.0, g: 0.961, b: 0.973, a: 0.45 }, None) },
+    ) {
+        if let Ok(path) = unsafe { factory.CreatePathGeometry() } {
+            if let Ok(sink) = unsafe { path.Open() } {
+                unsafe {
+                    sink.BeginFigure(p(11.0, 62.0), D2D1_FIGURE_BEGIN_FILLED);
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(11.0, 53.0), point2: p(16.2, 48.2), point3: p(21.8, 46.2) });
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(17.6, 43.2), point2: p(15.2, 38.6), point3: p(15.6, 32.8) });
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(15.9, 28.4), point2: p(15.0, 21.2), point3: p(16.2, 14.2) });
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(16.7, 11.4), point2: p(19.6, 10.7), point3: p(21.8, 12.6) });
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(24.6, 15.0), point2: p(26.8, 19.6), point3: p(27.9, 22.8) });
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(29.2, 22.5), point2: p(30.6, 22.3), point3: p(32.0, 22.3) });
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(33.4, 22.3), point2: p(34.8, 22.5), point3: p(36.1, 22.8) });
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(37.2, 19.6), point2: p(39.4, 15.0), point3: p(42.2, 12.6) });
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(44.4, 10.7), point2: p(47.3, 11.4), point3: p(47.8, 14.2) });
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(49.0, 21.2), point2: p(48.1, 28.4), point3: p(48.4, 32.8) });
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(48.8, 38.6), point2: p(46.4, 43.2), point3: p(42.2, 46.2) });
+                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(47.8, 48.2), point2: p(53.0, 53.0), point3: p(53.0, 62.0) });
+                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                    let _ = sink.Close();
+                    ctx.FillGeometry(&path, &cat_b, None);
+                }
             }
+        }
+        unsafe {
+            ctx.FillEllipse(
+                &D2D1_ELLIPSE { point: p(25.2, 35.6), radiusX: w * 0.046, radiusY: h * 0.032 },
+                &eye_b,
+            );
+            ctx.FillEllipse(
+                &D2D1_ELLIPSE { point: p(38.8, 35.6), radiusX: w * 0.046, radiusY: h * 0.032 },
+                &eye_b,
+            );
+            ctx.DrawRoundedRectangle(&rr, &rim_b, 1.0, None);
         }
     }
 }
@@ -1752,12 +1813,12 @@ fn render_setup(app: &mut SetupApp) -> Result<()> {
         Page::Install => {
             let desc = if app.existing_dir.is_some() {
                 lang.pick(
-                    "Taskbar Widgets is already installed. Update it in place while keeping your config and lyrics cache.",
-                    "Taskbar Widgets zaten kurulu. Ayarların ve şarkı sözü önbelleğin korunarak güncellenecek.",
+                    "Catget is already installed. Update it in place while keeping your config and lyrics cache.",
+                    "Catget zaten kurulu. Ayarların ve şarkı sözü önbelleğin korunarak güncellenecek.",
                 )
             } else {
                 lang.pick(
-                    "Lightweight native Windows 10/11 Spotify & Weather taskbar widgets. Available directly from Windows Search after setup.",
+                    "Lightweight native Windows 10/11 Liquid Glass Weather & Music taskbar widgets. Available directly from Windows Search after setup.",
                     "Hafif ve yerel Windows 10/11 Spotify & Hava Durumu görev çubuğu widget'ları. Kurulumdan sonra Windows Arama'dan doğrudan açılabilir.",
                 )
             };
@@ -1814,7 +1875,7 @@ fn render_setup(app: &mut SetupApp) -> Result<()> {
         Page::Uninstall => {
             draw_text(
                 ctx,
-                lang.pick("Uninstall Taskbar Widgets", "Taskbar Widgets'ı Kaldır"),
+                lang.pick("Uninstall Catget", "Catget'i Kaldır"),
                 &f_label,
                 D2D_RECT_F { left: cl, top: card_rect.top + 22.0, right: cr, bottom: card_rect.top + 46.0 },
                 &b_pri,
@@ -1898,8 +1959,8 @@ fn render_setup(app: &mut SetupApp) -> Result<()> {
                 (
                     lang.pick("Uninstall complete", "Kaldırma tamamlandı"),
                     lang.pick(
-                        "Taskbar Widgets has been removed from this PC.",
-                        "Taskbar Widgets bu bilgisayardan kaldırıldı.",
+                        "Catget has been removed from this PC.",
+                        "Catget bu bilgisayardan kaldırıldı.",
                     )
                     .to_string(),
                 )
@@ -1907,8 +1968,8 @@ fn render_setup(app: &mut SetupApp) -> Result<()> {
                 (
                     lang.pick("You're all set!", "Kurulum tamamlandı!"),
                     lang.pick(
-                        "Search 'Taskbar Widgets' in Windows Search anytime to open Settings.",
-                        "Ayarları açmak için istediğin zaman Windows Arama'da 'Taskbar Widgets' yazabilirsin.",
+                        "Search 'Catget' in Windows Search anytime to open Settings.",
+                        "Ayarları açmak için istediğin zaman Windows Arama'da 'Catget' yazabilirsin.",
                     )
                     .to_string(),
                 )
@@ -2239,7 +2300,7 @@ unsafe extern "system" fn setup_wnd_proc(
                                 // Test COM shortcut creation into a temp dir and remove it.
                                 let temp = std::env::temp_dir().join("tbw_setup_smoke_test");
                                 let _ = fs::remove_dir_all(&temp);
-                                let lnk = temp.join("Taskbar Widgets.lnk");
+                                let lnk = temp.join("Catget.lnk");
                                 let exe = std::env::current_exe().unwrap_or_default();
                                 let lnk_ok = create_shortcut_com(&lnk, &exe, &temp, "Smoke test").is_ok()
                                     && lnk.is_file();
@@ -2359,7 +2420,7 @@ fn main() -> Result<()> {
     let x = mx + (mw - ow) / 2;
     let y = my + (mh - oh) / 2;
 
-    let title_w = to_wide(lang.pick("Taskbar Widgets Setup", "Taskbar Widgets Kurulum"));
+    let title_w = to_wide(lang.pick("Catget Setup", "Catget Kurulum"));
     let hwnd = unsafe {
         CreateWindowExW(
             ex_style,
@@ -2484,20 +2545,20 @@ mod tests {
 
     #[test]
     fn formats_registry_commands_with_quotes_and_flags() {
-        let exe = Path::new(r"C:\Users\Ege\AppData\Local\Programs\TaskbarWidgets\taskbar-widgets.exe");
+        let exe = Path::new(r"C:\Users\Ege\AppData\Local\Programs\Catget\catget.exe");
         assert_eq!(
             format_run_command(exe),
-            r#""C:\Users\Ege\AppData\Local\Programs\TaskbarWidgets\taskbar-widgets.exe" --startup"#
+            r#""C:\Users\Ege\AppData\Local\Programs\Catget\catget.exe" --startup"#
         );
 
-        let uninst = Path::new(r"C:\Users\Ege\AppData\Local\Programs\TaskbarWidgets\uninstall.exe");
+        let uninst = Path::new(r"C:\Users\Ege\AppData\Local\Programs\Catget\uninstall.exe");
         assert_eq!(
             format_uninstall_command(uninst, false),
-            r#""C:\Users\Ege\AppData\Local\Programs\TaskbarWidgets\uninstall.exe" --uninstall"#
+            r#""C:\Users\Ege\AppData\Local\Programs\Catget\uninstall.exe" --uninstall"#
         );
         assert_eq!(
             format_uninstall_command(uninst, true),
-            r#""C:\Users\Ege\AppData\Local\Programs\TaskbarWidgets\uninstall.exe" --uninstall --silent"#
+            r#""C:\Users\Ege\AppData\Local\Programs\Catget\uninstall.exe" --uninstall --silent"#
         );
     }
 

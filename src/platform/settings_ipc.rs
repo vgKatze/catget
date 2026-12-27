@@ -38,6 +38,7 @@ pub struct LivePreviewSnapshot {
 pub struct SettingsStatePayload {
     pub config: Config,
     pub resolved_theme: &'static str,
+    pub backdrop_supported: bool,
     pub move_mode: bool,
     pub accent_rgb: [f32; 3],
     pub version: &'static str,

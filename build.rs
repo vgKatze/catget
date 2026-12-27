@@ -6,21 +6,23 @@ use std::process::Command;
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(has_embedded_payload)");
     println!("cargo:rustc-check-cfg=cfg(has_embedded_wv2_loader)");
+    println!("cargo:rerun-if-env-changed=CATGET_PAYLOAD");
+    println!("cargo:rerun-if-env-changed=CATGET_WV2_LOADER");
     println!("cargo:rerun-if-env-changed=TASKBAR_WIDGETS_PAYLOAD");
     println!("cargo:rerun-if-env-changed=TASKBAR_WIDGETS_WV2_LOADER");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=Cargo.toml");
     println!("cargo:rerun-if-changed=settings-ui/dist/index.html");
 
-    if let Ok(loader) = env::var("TASKBAR_WIDGETS_WV2_LOADER") {
+    if let Ok(loader) = env::var("CATGET_WV2_LOADER").or_else(|_| env::var("TASKBAR_WIDGETS_WV2_LOADER")) {
         let loader_path = PathBuf::from(&loader);
         if !loader_path.is_file() {
-            panic!("TASKBAR_WIDGETS_WV2_LOADER does not exist: {loader}");
+            panic!("CATGET_WV2_LOADER does not exist: {loader}");
         }
         let bytes = fs::read(&loader_path)
-            .unwrap_or_else(|e| panic!("Failed to read TASKBAR_WIDGETS_WV2_LOADER ({loader}): {e}"));
+            .unwrap_or_else(|e| panic!("Failed to read CATGET_WV2_LOADER ({loader}): {e}"));
         if !is_pe_x64(&bytes) {
-            panic!("TASKBAR_WIDGETS_WV2_LOADER is not a valid x64 PE DLL: {loader}");
+            panic!("CATGET_WV2_LOADER is not a valid x64 PE DLL: {loader}");
         }
         let hash = sha256_hex(&bytes);
         let abs = fs::canonicalize(&loader_path).unwrap_or(loader_path);
@@ -32,15 +34,15 @@ fn main() {
         println!("cargo:rerun-if-changed={clean}");
     }
 
-    if let Ok(payload) = env::var("TASKBAR_WIDGETS_PAYLOAD") {
+    if let Ok(payload) = env::var("CATGET_PAYLOAD").or_else(|_| env::var("TASKBAR_WIDGETS_PAYLOAD")) {
         let payload_path = PathBuf::from(&payload);
         if !payload_path.is_file() {
-            panic!("TASKBAR_WIDGETS_PAYLOAD does not exist: {payload}");
+            panic!("CATGET_PAYLOAD does not exist: {payload}");
         }
         let bytes = fs::read(&payload_path)
-            .unwrap_or_else(|e| panic!("Failed to read TASKBAR_WIDGETS_PAYLOAD ({payload}): {e}"));
+            .unwrap_or_else(|e| panic!("Failed to read CATGET_PAYLOAD ({payload}): {e}"));
         if bytes.is_empty() || !is_pe_x64(&bytes) {
-            panic!("TASKBAR_WIDGETS_PAYLOAD is empty or not a valid x64 PE binary: {payload}");
+            panic!("CATGET_PAYLOAD is empty or not a valid x64 PE binary: {payload}");
         }
         let hash = sha256_hex(&bytes);
         let abs = fs::canonicalize(&payload_path).unwrap_or(payload_path);
@@ -87,12 +89,12 @@ BEGIN
   BEGIN
     BLOCK "040904b0"
     BEGIN
-      VALUE "CompanyName", "Avenox"
-      VALUE "FileDescription", "Taskbar Widgets"
+      VALUE "CompanyName", "vgKatze"
+      VALUE "FileDescription", "Catget"
       VALUE "FileVersion", "{ver_dot}"
-      VALUE "InternalName", "taskbar-widgets"
-      VALUE "OriginalFilename", "taskbar-widgets.exe"
-      VALUE "ProductName", "Taskbar Widgets"
+      VALUE "InternalName", "catget"
+      VALUE "OriginalFilename", "catget.exe"
+      VALUE "ProductName", "Catget"
       VALUE "ProductVersion", "{ver_dot}"
     END
   END
@@ -125,8 +127,8 @@ END
     match output {
         Ok(out) if out.status.success() && res_path.is_file() => {
             let res_str = res_path.to_string_lossy();
-            println!("cargo:rustc-link-arg-bin=taskbar-widgets={res_str}");
-            println!("cargo:rustc-link-arg-bin=taskbar-widgets-setup={res_str}");
+            println!("cargo:rustc-link-arg-bin=catget={res_str}");
+            println!("cargo:rustc-link-arg-bin=catget-setup={res_str}");
         }
         Ok(out) => {
             let stderr = String::from_utf8_lossy(&out.stderr);
@@ -316,9 +318,6 @@ fn write_multi_res_ico(path: &Path) -> std::io::Result<()> {
 }
 
 fn build_ico_dib(size: u32) -> Vec<u8> {
-    let s = size as f32;
-    let scale = s / 32.0;
-
     // 40-byte BITMAPINFOHEADER
     let mut out = Vec::with_capacity((40 + size * size * 4 + size * ((size + 31) / 32) * 4) as usize);
     out.extend_from_slice(&40u32.to_le_bytes()); // biSize
@@ -333,68 +332,42 @@ fn build_ico_dib(size: u32) -> Vec<u8> {
     out.extend_from_slice(&0u32.to_le_bytes()); // biClrUsed
     out.extend_from_slice(&0u32.to_le_bytes()); // biClrImportant
 
-    let capsule_d = |px: f32, py: f32, cx: f32, y0: f32, y1: f32, rad: f32| -> f32 {
-        let cy = py.clamp(y0, y1);
-        (px - cx).hypot(py - cy) - rad
-    };
+    let ss = if size <= 32 { 2 } else { 1 };
+    let inv_ss = 1.0 / (ss * ss) as f32;
+    let draw_eyes = size >= 24;
 
     // Bottom-up BGRA rows
     for row in (0..size).rev() {
-        let fy = (row as f32 + 0.5) / scale;
         for col in 0..size {
-            let fx = (col as f32 + 0.5) / scale;
-
-            // Rounded square SDF centered at (16, 16), half-size 14, corner radius 6.5 (matches tray.rs)
-            let qx = (fx - 16.0).abs() - 7.5;
-            let qy = (fy - 16.0).abs() - 7.5;
-            let dist = (qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0)) - 6.5;
-
-            let aa = (0.75 / scale).clamp(0.08, 0.8);
-            if dist > aa {
-                out.extend_from_slice(&[0, 0, 0, 0]);
-                continue;
+            let mut acc_r = 0.0f32;
+            let mut acc_g = 0.0f32;
+            let mut acc_b = 0.0f32;
+            let mut acc_a = 0.0f32;
+            for sy in 0..ss {
+                for sx in 0..ss {
+                    let fx = ((col as f32) + (sx as f32 + 0.5) / ss as f32) * (32.0 / size as f32);
+                    let fy = ((row as f32) + (sy as f32 + 0.5) / ss as f32) * (32.0 / size as f32);
+                    let [r, g, b, a] = sample_catget_icon_rgba(fx, fy, size as f32 / 32.0, draw_eyes);
+                    acc_r += r * a;
+                    acc_g += g * a;
+                    acc_b += b * a;
+                    acc_a += a;
+                }
             }
-            let edge_a = ((aa - dist) / (aa * 1.4)).clamp(0.0, 1.0);
-
-            // Vertical Fluent slate-blue gradient
-            let t = (fy / 32.0).clamp(0.0, 1.0);
-            let mut r = 0.12 + 0.04 * (1.0 - t);
-            let mut g = 0.25 + 0.22 * (1.0 - t);
-            let mut b = 0.50 + 0.30 * (1.0 - t);
-
-            // Warm amber sun dot (top-left)
-            let sun_d = (fx - 11.2).hypot(fy - 11.5);
-            if sun_d < 5.0 {
-                let s_a = ((5.0 - sun_d) / aa.max(0.35)).clamp(0.0, 1.0);
-                r = r * (1.0 - s_a) + 1.0 * s_a;
-                g = g * (1.0 - s_a) + 0.80 * s_a;
-                b = b * (1.0 - s_a) + 0.24 * s_a;
-            }
-
-            // Three crisp pill-rounded white equalizer bars (bottom-right)
-            let b1 = capsule_d(fx, fy, 17.2, 17.4, 22.8, 1.35);
-            let b2 = capsule_d(fx, fy, 21.1, 13.6, 22.8, 1.35);
-            let b3 = capsule_d(fx, fy, 25.0, 18.8, 22.8, 1.35);
-            let bar_d = b1.min(b2).min(b3);
-            if bar_d < aa {
-                let ba = ((aa - bar_d) / (aa * 1.3)).clamp(0.0, 1.0);
-                r = r * (1.0 - ba) + 0.96 * ba;
-                g = g * (1.0 - ba) + 0.98 * ba;
-                b = b * (1.0 - ba) + 1.0 * ba;
-            }
-
-            // Subtle white rim highlight
-            if dist > -0.95 {
-                let border_a = ((dist + 0.95) / 0.95).clamp(0.0, 1.0) * 0.32;
-                r = r * (1.0 - border_a) + 1.0 * border_a;
-                g = g * (1.0 - border_a) + 1.0 * border_a;
-                b = b * (1.0 - border_a) + 1.0 * border_a;
-            }
-
-            let a8 = (edge_a * 255.0).round() as u8;
-            let r8 = (r.clamp(0.0, 1.0) * 255.0).round() as u8;
-            let g8 = (g.clamp(0.0, 1.0) * 255.0).round() as u8;
-            let b8 = (b.clamp(0.0, 1.0) * 255.0).round() as u8;
+            let a = (acc_a * inv_ss).clamp(0.0, 1.0);
+            let (r, g, b) = if a > 0.001 {
+                (
+                    (acc_r * inv_ss / a).clamp(0.0, 1.0),
+                    (acc_g * inv_ss / a).clamp(0.0, 1.0),
+                    (acc_b * inv_ss / a).clamp(0.0, 1.0),
+                )
+            } else {
+                (0.0, 0.0, 0.0)
+            };
+            let a8 = (a * 255.0).round() as u8;
+            let r8 = (r * 255.0).round() as u8;
+            let g8 = (g * 255.0).round() as u8;
+            let b8 = (b * 255.0).round() as u8;
             out.extend_from_slice(&[b8, g8, r8, a8]);
         }
     }
@@ -403,4 +376,124 @@ fn build_ico_dib(size: u32) -> Vec<u8> {
     let mask_stride = ((size + 31) / 32) * 4;
     out.resize(out.len() + (mask_stride * size) as usize, 0u8);
     out
+}
+
+/// Samples Catget's organic minimalist obsidian-plum black cat on a rose-blush Liquid Glass squircle.
+/// Coordinates `fx, fy` live in `[0, 32]`.
+fn sample_catget_icon_rgba(fx: f32, fy: f32, scale: f32, draw_eyes: bool) -> [f32; 4] {
+    let smin = |a: f32, b: f32, k: f32| -> f32 {
+        let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
+        b * (1.0 - h) + a * h - k * h * (1.0 - h)
+    };
+    let sd_ellipse = |px: f32, py: f32, cx: f32, cy: f32, rx: f32, ry: f32| -> f32 {
+        let nx = (px - cx) / rx;
+        let ny = (py - cy) / ry;
+        let d = nx.hypot(ny);
+        (d - 1.0) * rx.min(ry)
+    };
+    let sd_rot_capsule = |px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32, ra: f32, rb: f32| -> f32 {
+        let pax = px - ax;
+        let pay = py - ay;
+        let bax = bx - ax;
+        let bay = by - ay;
+        let h = ((pax * bax + pay * bay) / (bax * bax + bay * bay)).clamp(0.0, 1.0);
+        let r = ra + (rb - ra) * h;
+        (pax - bax * h).hypot(pay - bay * h) - r
+    };
+
+    // Squircle SDF centered at (16, 16), half-size 14.2, corner radius 7.0
+    let qx = (fx - 16.0).abs() - 7.2;
+    let qy = (fy - 16.0).abs() - 7.2;
+    let bg_d = (qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0)) - 7.0;
+    let aa = (0.65 / scale).clamp(0.08, 0.72);
+    if bg_d > aa {
+        return [0.0, 0.0, 0.0, 0.0];
+    }
+    let edge_a = ((aa - bg_d) / (aa * 1.45)).clamp(0.0, 1.0);
+
+    // Rose-Blush Quartz diagonal gradient (#FAD4DF -> #F2A7C0 -> #D87A9E)
+    let gt = ((fx * 0.42 + fy * 0.78) / 36.0).clamp(0.0, 1.0);
+    let (mut r, mut g, mut b) = if gt < 0.5 {
+        let u = gt * 2.0;
+        (
+            0.980 + (0.949 - 0.980) * u,
+            0.831 + (0.655 - 0.831) * u,
+            0.875 + (0.753 - 0.875) * u,
+        )
+    } else {
+        let u = (gt - 0.5) * 2.0;
+        (
+            0.949 + (0.847 - 0.949) * u,
+            0.655 + (0.478 - 0.655) * u,
+            0.753 + (0.620 - 0.753) * u,
+        )
+    };
+
+    // Soft warm pearl radial glow behind the cat head for optical depth
+    let bloom_d = ((fx - 15.2) / 13.5).hypot((fy - 11.8) / 12.0);
+    let bloom_a = ((1.0 - bloom_d).clamp(0.0, 1.0)).powi(2) * 0.34;
+    r = r * (1.0 - bloom_a) + 1.0 * bloom_a;
+    g = g * (1.0 - bloom_a) + 0.941 * bloom_a;
+    b = b * (1.0 - bloom_a) + 0.961 * bloom_a;
+
+    // Minimalist organic cat silhouette (deep obsidian-plum #14121B)
+    let mx = (fx - 16.0).abs(); // symmetric across x = 16
+    let head_d = sd_ellipse(mx, fy, 0.0, 17.5, 8.6, 7.1);
+    let cheek_d = sd_ellipse(mx, fy, 3.6, 18.8, 5.6, 4.9);
+    let ear_d = sd_rot_capsule(mx, fy, 5.3, 13.8, 8.0, 6.8, 3.3, 1.15);
+    let neck_d = sd_ellipse(mx, fy, 0.0, 27.6, 10.6, 6.6);
+    let mut cat_d = smin(head_d, cheek_d, 2.2);
+    cat_d = smin(cat_d, ear_d, 2.1);
+    cat_d = smin(cat_d, neck_d, 2.6);
+
+    if cat_d < aa {
+        let ca = ((aa - cat_d) / (aa * 1.45)).clamp(0.0, 1.0);
+        // Very subtle warm-rose subsurface sheen near top edge of silhouette
+        let rim = (1.0 - (fy / 26.0).clamp(0.0, 1.0)) * 0.04;
+        let cr = 0.078 + rim * 1.2;
+        let cg = 0.071 + rim * 0.6;
+        let cb = 0.106 + rim * 0.9;
+        r = r * (1.0 - ca) + cr * ca;
+        g = g * (1.0 - ca) + cg * ca;
+        b = b * (1.0 - ca) + cb * ca;
+    }
+
+    // Refined almond-shaped warm pearl eyes (#FFF4F7)
+    if draw_eyes {
+        // Subtle gentle tilt inward for expressive minimalist feline gaze
+        let ex = mx - 3.3;
+        let ey = fy - 17.6;
+        let cos_t = 0.978f32;
+        let sin_t = 0.208f32;
+        let rx = ex * cos_t - ey * sin_t;
+        let ry = ex * sin_t + ey * cos_t;
+        let eye_d = sd_ellipse(rx, ry, 0.0, 0.0, 1.55, 1.02);
+        if eye_d < aa {
+            let ea = ((aa - eye_d) / (aa * 1.35)).clamp(0.0, 1.0);
+            r = r * (1.0 - ea) + 1.0 * ea;
+            g = g * (1.0 - ea) + 0.957 * ea;
+            b = b * (1.0 - ea) + 0.969 * ea;
+        }
+    }
+
+    // Top inner Liquid Glass specular lip
+    if fy > 1.8 && fy < 3.6 && fx > 8.5 && fx < 23.5 {
+        let lip_x = 1.0 - ((fx - 16.0).abs() / 7.5).clamp(0.0, 1.0);
+        let lip_y = 1.0 - ((fy - 2.6).abs() / 0.85).clamp(0.0, 1.0);
+        let la = lip_x * lip_y * 0.42;
+        r = r * (1.0 - la) + 1.0 * la;
+        g = g * (1.0 - la) + 1.0 * la;
+        b = b * (1.0 - la) + 1.0 * la;
+    }
+
+    // Crisp Liquid Glass outer rim highlight
+    if bg_d > -1.05 {
+        let top_bias = (1.0 - (fy / 32.0).clamp(0.0, 1.0)) * 0.45 + 0.55;
+        let ba = ((bg_d + 1.05) / 1.05).clamp(0.0, 1.0) * 0.42 * top_bias;
+        r = r * (1.0 - ba) + 1.0 * ba;
+        g = g * (1.0 - ba) + 0.961 * ba;
+        b = b * (1.0 - ba) + 0.973 * ba;
+    }
+
+    [r, g, b, edge_a]
 }

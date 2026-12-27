@@ -3,11 +3,11 @@ import {
   ExternalLink,
   FolderOpen,
   Loader2,
-  Music2,
   RefreshCw,
   ShieldCheck,
-  Sun,
 } from 'lucide-react';
+import { CatgetLogo } from '../components/CatgetLogo';
+import { GlassSurface } from '../components/GlassSurface';
 import { GroupedSection, RowDivider, SettingRow } from '../components/GroupedSection';
 import type { getStrings } from '../i18n';
 import type { Config } from '../types';
@@ -141,35 +141,22 @@ export function AboutTab({
 
   return (
     <div className="flex flex-col gap-5 pb-6">
-      <div className="ios-card flex items-center gap-4 p-5">
-        <div
-          className="relative flex h-[56px] w-[56px] shrink-0 items-center justify-center rounded-[15px]"
-          style={{
-            background: 'linear-gradient(155deg, #3B82F6 0%, #1E40AF 100%)',
-            boxShadow:
-              'inset 0 1px 0 rgba(255,255,255,0.40), 0 8px 20px rgba(30,64,175,0.28)',
-          }}
-        >
-          <Sun size={22} className="-translate-x-1.5 -translate-y-1.5 text-[#FFD04B]" />
-          <Music2
-            size={18}
-            className="absolute right-2 bottom-2 text-white"
-            strokeWidth={2.4}
-          />
-        </div>
+      <GlassSurface interactiveGlow className="flex items-center gap-4 p-5">
+        <CatgetLogo size={58} />
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2">
             <h2
-              className="m-0 text-[18px] font-semibold tracking-tight"
+              className="m-0 text-[19px] font-semibold tracking-tight"
               style={{ color: 'var(--text-primary)' }}
             >
               {t.appName}
             </h2>
             <span
-              className="tabular-nums rounded-full px-2 py-0.5 text-[11px] font-semibold"
+              className="tabular-nums rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
               style={{
-                background: 'var(--accent-soft)',
-                color: 'var(--accent)',
+                background: 'rgba(242, 167, 192, 0.22)',
+                color: 'var(--text-primary)',
+                border: '1px solid rgba(242, 167, 192, 0.36)',
               }}
             >
               v{currentVersion}
@@ -182,7 +169,7 @@ export function AboutTab({
             {t.about.tagline}
           </p>
         </div>
-      </div>
+      </GlassSurface>
 
       <GroupedSection
         title={aboutStrings.updatesTitle ?? (isTr ? 'GÜNCELLEMELER' : 'UPDATES')}
