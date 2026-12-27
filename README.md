@@ -1,7 +1,7 @@
 # Taskbar Widgets
 
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
-![Version](https://img.shields.io/badge/Version-v0.2.0-22C55E)
+![Version](https://img.shields.io/badge/Version-v0.3.0-22C55E)
 [![Download](https://img.shields.io/badge/Download-Latest%20Release-blue)](../../releases/latest)
 
 **Lightweight weather and live synced-lyrics music widgets built right into your Windows 10 & 11 taskbar.**

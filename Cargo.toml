@@ -1,6 +1,6 @@
 [package]
 name = "taskbar-widgets"
-version = "0.2.0"
+version = "0.3.0"
 edition = "2021"
 build = "build.rs"
 description = "Lightweight native Windows 10/11 taskbar widgets for Spotify (with synced lyrics) and Weather"
