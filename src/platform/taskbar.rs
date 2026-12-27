@@ -1,4 +1,5 @@
 use crate::config::{Config, WidgetSlot};
+use std::collections::HashMap;
 use std::mem::size_of;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -16,7 +17,7 @@ use windows::Win32::System::Threading::{
 use windows::Win32::UI::Accessibility::{
     CUIAutomation, IUIAutomation, TreeScope_Descendants,
     UIA_ButtonControlTypeId, UIA_CheckBoxControlTypeId, UIA_EditControlTypeId,
-    UIA_MenuItemControlTypeId, UIA_PaneControlTypeId, UIA_SplitButtonControlTypeId,
+    UIA_PaneControlTypeId, UIA_SplitButtonControlTypeId,
     UIA_TextControlTypeId,
 };
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
@@ -25,7 +26,7 @@ use windows::Win32::UI::Shell::{
     QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, FindWindowW, GetClassNameW, GetForegroundWindow, GetWindowRect,
+    FindWindowExW, FindWindowW, GetClassNameW, GetForegroundWindow, GetParent, GetWindowRect,
     GetWindowThreadProcessId, IsWindowVisible,
 };
 
@@ -615,6 +616,7 @@ impl TaskbarInspectorHandle {
 pub struct InspectorOutput {
     pub snapshot: TaskbarSnapshot,
     pub layout: LayoutResult,
+    pub secondary: Vec<(TaskbarSnapshot, LayoutResult)>,
 }
 
 pub fn spawn_inspector(
@@ -643,19 +645,23 @@ fn inspector_thread_main(
     }
 
     let mut own_hwnds: Vec<isize> = Vec::new();
-    let mut last_layout: Option<LayoutResult> = None;
-    let mut last_uia_free_gaps: Option<Vec<HorizontalSpan>> = None;
+    let mut last_state: Option<(LayoutResult, Vec<LayoutResult>)> = None;
+    let mut cached_gaps_map: HashMap<isize, Vec<HorizontalSpan>> = HashMap::new();
 
     // Perform an initial inspection immediately.
-    if let Some(snapshot) = inspect_target_taskbar(
+    if let Some((snapshot, layout, secondary)) = inspect_all_targets(
         uia.as_ref(),
         &own_hwnds,
-        &config.general.monitor,
-        &mut last_uia_free_gaps,
+        &config,
+        &mut cached_gaps_map,
     ) {
-        let layout = solve_widget_placements(&snapshot, &config);
-        last_layout = Some(layout);
-        on_result(InspectorOutput { snapshot, layout });
+        let sec_layouts: Vec<LayoutResult> = secondary.iter().map(|(_, l)| *l).collect();
+        last_state = Some((layout, sec_layouts));
+        on_result(InspectorOutput {
+            snapshot,
+            layout,
+            secondary,
+        });
     }
 
     while let Ok(cmd) = rx.recv() {
@@ -695,17 +701,22 @@ fn inspector_thread_main(
         }
 
         if do_refresh {
-            if let Some(snapshot) = inspect_target_taskbar(
+            if let Some((snapshot, layout, secondary)) = inspect_all_targets(
                 uia.as_ref(),
                 &own_hwnds,
-                &config.general.monitor,
-                &mut last_uia_free_gaps,
+                &config,
+                &mut cached_gaps_map,
             ) {
-                let layout = solve_widget_placements(&snapshot, &config);
-                let changed = last_layout != Some(layout);
+                let sec_layouts: Vec<LayoutResult> = secondary.iter().map(|(_, l)| *l).collect();
+                let next_state = (layout, sec_layouts);
+                let changed = last_state.as_ref() != Some(&next_state);
                 if changed {
-                    last_layout = Some(layout);
-                    on_result(InspectorOutput { snapshot, layout });
+                    last_state = Some(next_state);
+                    on_result(InspectorOutput {
+                        snapshot,
+                        layout,
+                        secondary,
+                    });
                 } else {
                     debug!("Taskbar layout unchanged");
                 }
@@ -783,13 +794,87 @@ pub fn find_primary_taskbar_hwnd() -> Option<HWND> {
     }
 }
 
-pub fn inspect_target_taskbar(
+fn is_popup_or_context_menu_foreground() -> bool {
+    let fg = unsafe { GetForegroundWindow() };
+    if fg.0.is_null() {
+        return false;
+    }
+    let mut cls_buf = [0u16; 128];
+    let len = unsafe { GetClassNameW(fg, &mut cls_buf) };
+    if len <= 0 {
+        return false;
+    }
+    let cls = String::from_utf16_lossy(&cls_buf[..len as usize]);
+    let lower = cls.to_ascii_lowercase();
+    matches!(
+        cls.as_str(),
+        "#32768" | "Xaml_WindowedPopupClass" | "PopupHost"
+    ) || lower.contains("menuflyout")
+        || lower.contains("contextmenu")
+}
+
+/// Checks whether a UIA bounding rectangle is vertically contained within the taskbar
+/// (rejects context menus / flyouts that protrude well above the taskbar).
+#[inline]
+pub fn is_vertically_contained_in_taskbar(br_top: i32, br_bottom: i32, tb_top: i32, tb_bottom: i32) -> bool {
+    let tb_h = (tb_bottom - tb_top).max(0);
+    let h = (br_bottom - br_top).max(0);
+    if h <= 2 || tb_h <= 0 {
+        return false;
+    }
+    br_top >= tb_top - 6 && br_bottom <= tb_bottom + 6 && h <= tb_h + 10
+}
+
+fn inspect_all_targets(
     uia: Option<&IUIAutomation>,
     own_hwnds: &[isize],
-    monitor_selector: &str,
-    last_uia_free_gaps: &mut Option<Vec<HorizontalSpan>>,
+    config: &Config,
+    cached_gaps_map: &mut HashMap<isize, Vec<HorizontalSpan>>,
+) -> Option<(TaskbarSnapshot, LayoutResult, Vec<(TaskbarSnapshot, LayoutResult)>)> {
+    let trimmed = config.general.monitor.trim();
+    if trimmed.eq_ignore_ascii_case("all") {
+        let list = enumerate_taskbar_hwnds();
+        if list.is_empty() {
+            return None;
+        }
+        let (prim_hwnd, prim_is_primary) = list[0];
+        let prim_snap = inspect_single_taskbar_hwnd(
+            uia,
+            prim_hwnd,
+            prim_is_primary,
+            own_hwnds,
+            cached_gaps_map,
+        )?;
+        let prim_layout = solve_widget_placements(&prim_snap, config);
+        let mut secondary = Vec::new();
+        for &(sec_hwnd, sec_is_primary) in list.iter().skip(1).take(3) {
+            if let Some(sec_snap) = inspect_single_taskbar_hwnd(
+                uia,
+                sec_hwnd,
+                sec_is_primary,
+                own_hwnds,
+                cached_gaps_map,
+            ) {
+                let sec_layout = solve_widget_placements(&sec_snap, config);
+                secondary.push((sec_snap, sec_layout));
+            }
+        }
+        return Some((prim_snap, prim_layout, secondary));
+    }
+
+    let (tb_hwnd, is_primary) = select_taskbar_hwnd(trimmed)?;
+    let snapshot = inspect_single_taskbar_hwnd(uia, tb_hwnd, is_primary, own_hwnds, cached_gaps_map)?;
+    let layout = solve_widget_placements(&snapshot, config);
+    Some((snapshot, layout, Vec::new()))
+}
+
+pub fn inspect_single_taskbar_hwnd(
+    uia: Option<&IUIAutomation>,
+    tb_hwnd: HWND,
+    is_primary: bool,
+    own_hwnds: &[isize],
+    cached_gaps_map: &mut HashMap<isize, Vec<HorizontalSpan>>,
 ) -> Option<TaskbarSnapshot> {
-    let (tb_hwnd, is_primary) = select_taskbar_hwnd(monitor_selector)?;
     if tb_hwnd.0.is_null() {
         return None;
     }
@@ -822,40 +907,63 @@ pub fn inspect_target_taskbar(
     let alignment = detect_taskbar_alignment();
     let is_fullscreen = is_fullscreen_on_monitor(tb_hwnd, monitor_rect, own_hwnds, is_primary);
 
+    let tb_key = tb_hwnd.0 as isize;
+    let popup_open = is_popup_or_context_menu_foreground();
+
     let mut occupied = Vec::new();
     let mut used_fallback = false;
 
-    if let Some(automation) = uia {
-        occupied = collect_occupied_via_uia(automation, tb_hwnd, taskbar_rect, own_hwnds);
-    }
-
-    let merge_gap_px = (18.0 * scale).round() as i32;
-    let edge_margin_px = (6.0 * scale).round() as i32;
-    let free_gaps = if !occupied.is_empty() {
-        let gaps = compute_free_gaps(
-            taskbar_rect.left,
-            taskbar_rect.right,
-            &occupied,
-            merge_gap_px,
-            edge_margin_px,
-        );
-        *last_uia_free_gaps = Some(gaps.clone());
-        gaps
-    } else if let Some(cached) = last_uia_free_gaps.clone() {
-        // Transient empty UIA tree during XAML flyout animations: keep last known good gaps.
-        debug!("UIA transiently returned 0 taskbar controls; reusing cached free gaps");
-        used_fallback = true;
-        cached
+    let free_gaps = if popup_open {
+        if let Some(cached) = cached_gaps_map.get(&tb_key).cloned() {
+            debug!("Context menu/popup open; reusing cached free gaps for taskbar");
+            used_fallback = true;
+            cached
+        } else {
+            let merge_gap_px = (18.0 * scale).round() as i32;
+            let edge_margin_px = (6.0 * scale).round() as i32;
+            used_fallback = true;
+            occupied = collect_occupied_via_win32(tb_hwnd, taskbar_rect);
+            compute_free_gaps(
+                taskbar_rect.left,
+                taskbar_rect.right,
+                &occupied,
+                merge_gap_px,
+                edge_margin_px,
+            )
+        }
     } else {
-        used_fallback = true;
-        occupied = collect_occupied_via_win32(tb_hwnd, taskbar_rect);
-        compute_free_gaps(
-            taskbar_rect.left,
-            taskbar_rect.right,
-            &occupied,
-            merge_gap_px,
-            edge_margin_px,
-        )
+        if let Some(automation) = uia {
+            occupied = collect_occupied_via_uia(automation, tb_hwnd, taskbar_rect, own_hwnds);
+        }
+
+        let merge_gap_px = (18.0 * scale).round() as i32;
+        let edge_margin_px = (6.0 * scale).round() as i32;
+        if !occupied.is_empty() {
+            let gaps = compute_free_gaps(
+                taskbar_rect.left,
+                taskbar_rect.right,
+                &occupied,
+                merge_gap_px,
+                edge_margin_px,
+            );
+            cached_gaps_map.insert(tb_key, gaps.clone());
+            gaps
+        } else if let Some(cached) = cached_gaps_map.get(&tb_key).cloned() {
+            // Transient empty UIA tree during XAML flyout animations: keep last known good gaps.
+            debug!("UIA transiently returned 0 taskbar controls; reusing cached free gaps");
+            used_fallback = true;
+            cached
+        } else {
+            used_fallback = true;
+            occupied = collect_occupied_via_win32(tb_hwnd, taskbar_rect);
+            compute_free_gaps(
+                taskbar_rect.left,
+                taskbar_rect.right,
+                &occupied,
+                merge_gap_px,
+                edge_margin_px,
+            )
+        }
     };
 
     info!(
@@ -873,7 +981,7 @@ pub fn inspect_target_taskbar(
     );
 
     Some(TaskbarSnapshot {
-        hwnd_raw: tb_hwnd.0 as isize,
+        hwnd_raw: tb_key,
         taskbar_rect,
         monitor_rect,
         dpi,
@@ -885,6 +993,23 @@ pub fn inspect_target_taskbar(
         occupied_count: occupied.len(),
         used_fallback,
     })
+}
+
+#[allow(dead_code)]
+pub fn inspect_target_taskbar(
+    uia: Option<&IUIAutomation>,
+    own_hwnds: &[isize],
+    monitor_selector: &str,
+    last_uia_free_gaps: &mut Option<Vec<HorizontalSpan>>,
+) -> Option<TaskbarSnapshot> {
+    let (tb_hwnd, is_primary) = select_taskbar_hwnd(monitor_selector)?;
+    let mut map = HashMap::new();
+    if let Some(prev) = last_uia_free_gaps.take() {
+        map.insert(tb_hwnd.0 as isize, prev);
+    }
+    let res = inspect_single_taskbar_hwnd(uia, tb_hwnd, is_primary, own_hwnds, &mut map);
+    *last_uia_free_gaps = map.remove(&(tb_hwnd.0 as isize));
+    res
 }
 
 fn collect_occupied_via_uia(
@@ -917,12 +1042,29 @@ fn collect_occupied_via_uia(
             continue;
         };
         if let Ok(nh) = unsafe { el.CurrentNativeWindowHandle() } {
-            if !nh.0.is_null() && own_hwnds.contains(&(nh.0 as isize)) {
-                continue;
+            if !nh.0.is_null() {
+                if own_hwnds.contains(&(nh.0 as isize)) {
+                    continue;
+                }
+                if nh != tb_hwnd {
+                    let parent = unsafe { GetParent(nh).unwrap_or_default() };
+                    if parent.0.is_null() {
+                        // Top-level popup window (e.g., right-click context menu), not a taskbar child.
+                        continue;
+                    }
+                }
             }
         }
         if let Ok(cls) = unsafe { el.CurrentClassName() } {
-            if cls.to_string() == "TaskbarWidgets.WidgetWindow" {
+            let cls_s = cls.to_string();
+            let lower = cls_s.to_ascii_lowercase();
+            if cls_s == "TaskbarWidgets.WidgetWindow"
+                || lower.contains("menu")
+                || lower.contains("popup")
+                || lower.contains("flyout")
+                || lower.contains("tooltip")
+                || lower.contains("contextmenu")
+            {
                 continue;
             }
         }
@@ -938,7 +1080,6 @@ fn collect_occupied_via_uia(
             || ct == UIA_SplitButtonControlTypeId
             || ct == UIA_CheckBoxControlTypeId
             || ct == UIA_EditControlTypeId
-            || ct == UIA_MenuItemControlTypeId
             || ct == UIA_TextControlTypeId
             || (ct == UIA_PaneControlTypeId && is_tray_pane(&el));
 
@@ -950,16 +1091,15 @@ fn collect_occupied_via_uia(
             continue;
         };
         let w = br.right - br.left;
-        let h = br.bottom - br.top;
-        if w <= 2 || h <= 2 {
+        if w <= 2 {
             continue;
         }
         // Ignore full-bar container panes/frames
         if w as f32 >= tb_width as f32 * 0.75 {
             continue;
         }
-        // Ignore elements completely outside vertical taskbar bounds
-        if br.bottom <= taskbar_rect.top || br.top >= taskbar_rect.bottom {
+        // Strictly ignore context menus / popups protruding above or below the taskbar
+        if !is_vertically_contained_in_taskbar(br.top, br.bottom, taskbar_rect.top, taskbar_rect.bottom) {
             continue;
         }
 
@@ -1342,8 +1482,28 @@ mod tests {
     }
 
     #[test]
-    fn centered_win11_100_dpi_places_opposite_sides() {
+    fn centered_win11_100_dpi_default_places_both_on_left() {
         let cfg = Config::default();
+        let gaps = vec![
+            HorizontalSpan::new(160, 700),
+            HorizontalSpan::new(1220, 1720),
+        ];
+        let snap = test_snapshot(TaskbarAlignment::Center, 1920, 48, 96, gaps.clone());
+        let res = solve_widget_placements(&snap, &cfg);
+
+        assert!(res.weather.visible);
+        assert!(res.music.visible);
+        assert!(res.weather.rect.left >= gaps[0].left && res.weather.rect.right <= gaps[0].right);
+        assert!(res.music.rect.left >= gaps[0].left && res.music.rect.right <= gaps[0].right);
+        assert!(!overlaps(res.weather.rect, res.music.rect));
+        assert_eq!(res.weather.rect.height(), 40);
+        assert_eq!(res.music.rect.height(), 40);
+    }
+
+    #[test]
+    fn centered_win11_100_dpi_places_opposite_sides() {
+        let mut cfg = Config::default();
+        cfg.music.slot = WidgetSlot::AutoRight;
         let gaps = vec![
             HorizontalSpan::new(160, 700),
             HorizontalSpan::new(1220, 1720),
@@ -1362,7 +1522,8 @@ mod tests {
 
     #[test]
     fn centered_win11_150_dpi_scales_cleanly() {
-        let cfg = Config::default();
+        let mut cfg = Config::default();
+        cfg.music.slot = WidgetSlot::AutoRight;
         let gaps = vec![
             HorizontalSpan::new(240, 1050),
             HorizontalSpan::new(1830, 2580),
@@ -1428,6 +1589,21 @@ mod tests {
         assert!(res.music.rect.right <= gaps[0].right);
         assert!(res.weather.rect.right < res.music.rect.left);
         assert!(!overlaps(res.weather.rect, res.music.rect));
+    }
+
+    #[test]
+    fn vertical_containment_rejects_context_menu_popups() {
+        // Normal taskbar bottom-docked: y = 1032..1080 (height 48)
+        assert!(is_vertically_contained_in_taskbar(1036, 1076, 1032, 1080));
+        assert!(is_vertically_contained_in_taskbar(1032, 1080, 1032, 1080));
+        // Slight padding tolerance
+        assert!(is_vertically_contained_in_taskbar(1028, 1082, 1032, 1080));
+
+        // Context menu protruding above taskbar must be rejected
+        assert!(!is_vertically_contained_in_taskbar(880, 1035, 1032, 1080));
+        assert!(!is_vertically_contained_in_taskbar(940, 1070, 1032, 1080));
+        // Tiny/empty height rejected
+        assert!(!is_vertically_contained_in_taskbar(1050, 1051, 1032, 1080));
     }
 
     #[test]
@@ -1529,6 +1705,7 @@ mod tests {
             ],
         };
         let mut cfg = Config::default();
+        cfg.music.slot = WidgetSlot::AutoRight;
         cfg.weather.height = 30;
         cfg.weather.offset_y = -6;
         cfg.weather.scale = 1.2;
@@ -1588,7 +1765,8 @@ mod tests {
         };
 
         // Opposite sides -> standalone
-        let sep_cfg = Config::default();
+        let mut sep_cfg = Config::default();
+        sep_cfg.music.slot = WidgetSlot::AutoRight;
         let sep_layout = solve_widget_placements(&snap, &sep_cfg);
         assert!(!sep_layout.widgets_adjacent);
         assert_eq!(sep_layout.weather_adjacency, AdjacencySide::None);

@@ -3,9 +3,10 @@ use windows::core::w;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
-    FindWindowW, GetWindowThreadProcessId, RegisterWindowMessageW, EVENT_OBJECT_CREATE,
-    EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_REORDER,
-    EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
+    FindWindowW, GetClassNameW, GetWindowThreadProcessId, RegisterWindowMessageW,
+    EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE,
+    EVENT_OBJECT_REORDER, EVENT_OBJECT_SHOW, EVENT_SYSTEM_FOREGROUND, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS,
 };
 
 pub const WM_APP_DEBOUNCE_REFRESH: u32 = 0x8000 + 20;
@@ -136,8 +137,21 @@ unsafe extern "system" fn win_event_proc(
         let target = HWND(target_raw as *mut _);
         let tb_hwnd_raw = TASKBAR_HWND.load(Ordering::Relaxed);
         if event == EVENT_OBJECT_REORDER {
-            // Only react to top-level Shell_TrayWnd reorders (keeps embedded children above XAML bridge).
-            if tb_hwnd_raw != 0 && (hwnd.0 as isize) == tb_hwnd_raw {
+            // React to primary Shell_TrayWnd and secondary Shell_SecondaryTrayWnd reorders.
+            let is_primary = tb_hwnd_raw != 0 && (hwnd.0 as isize) == tb_hwnd_raw;
+            let is_tray = if is_primary {
+                true
+            } else {
+                let mut cls_buf = [0u16; 64];
+                let len = GetClassNameW(hwnd, &mut cls_buf);
+                if len > 0 {
+                    let cls = String::from_utf16_lossy(&cls_buf[..len as usize]);
+                    cls == "Shell_TrayWnd" || cls == "Shell_SecondaryTrayWnd"
+                } else {
+                    false
+                }
+            };
+            if is_tray {
                 let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
                     target,
                     WM_APP_ZORDER_CHECK,

@@ -147,10 +147,10 @@ pub fn paint_settings_bg(hwnd: HWND, hdc: HDC, theme: ResolvedTheme) {
     if unsafe { GetClientRect(hwnd, &mut rc) }.is_err() {
         return;
     }
-    // BGR COLORREF: Dark #161618, Light #F2F2F7
+    // BGR COLORREF: Dark #161618, Light #EEF0F6
     let colorref: u32 = match theme {
         ResolvedTheme::Dark => 0x0018_1616,
-        ResolvedTheme::Light => 0x00F7_F2F2,
+        ResolvedTheme::Light => 0x00F6_F0EE,
     };
     unsafe {
         let brush = CreateSolidBrush(windows::Win32::Foundation::COLORREF(colorref));

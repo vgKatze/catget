@@ -37,7 +37,31 @@ pub fn webview2_user_data_dir() -> PathBuf {
 fn theme_bg_rgba(theme: ResolvedTheme) -> (u8, u8, u8, u8) {
     match theme {
         ResolvedTheme::Dark => (22, 22, 24, 255),     // #161618
-        ResolvedTheme::Light => (242, 242, 247, 255), // #F2F2F7
+        ResolvedTheme::Light => (238, 240, 246, 255), // #EEF0F6
+    }
+}
+
+fn prepare_settings_html(theme: ResolvedTheme, initial_state_json: &str) -> String {
+    let (theme_attr, bg_hex, scheme) = match theme {
+        ResolvedTheme::Dark => ("dark", "#161618", "dark"),
+        ResolvedTheme::Light => ("light", "#eef0f6", "light"),
+    };
+    let safe_json = initial_state_json.replace("</script", "<\\/script");
+    let head_inject = format!(
+        r#"<style>html,body,#root{{background:{bg_hex};color-scheme:{scheme};margin:0;padding:0;}}</style><script>window.__TW_INITIAL_STATE__ = {safe_json};</script>"#
+    );
+    let html = SETTINGS_HTML.replace(
+        r#"<html lang="en">"#,
+        &format!(r#"<html lang="en" data-theme="{theme_attr}">"#),
+    );
+    if let Some(pos) = html.find("</head>") {
+        let mut out = String::with_capacity(html.len() + head_inject.len());
+        out.push_str(&html[..pos]);
+        out.push_str(&head_inject);
+        out.push_str(&html[pos..]);
+        out
+    } else {
+        html
     }
 }
 
@@ -46,12 +70,13 @@ fn theme_bg_rgba(theme: ResolvedTheme) -> (u8, u8, u8, u8) {
 pub struct SettingsWebViewHost {
     pub hwnd: HWND,
     pub shown: bool,
+    webview_visible: bool,
     webview: WebView,
     _web_context: WebContext,
 }
 
 impl SettingsWebViewHost {
-    pub fn open<F>(hwnd: HWND, theme: ResolvedTheme, on_ipc: F) -> Result<Self>
+    pub fn open<F>(hwnd: HWND, theme: ResolvedTheme, initial_state_json: &str, on_ipc: F) -> Result<Self>
     where
         F: Fn(String) + 'static,
     {
@@ -59,10 +84,12 @@ impl SettingsWebViewHost {
         let data_dir = webview2_user_data_dir();
         let mut web_context = WebContext::new(Some(data_dir));
         let wrapper = HwndWrapper(hwnd);
+        let prepared_html = prepare_settings_html(theme, initial_state_json);
 
         let webview = WebViewBuilder::with_web_context(&mut web_context)
-            .with_html(SETTINGS_HTML)
+            .with_html(prepared_html)
             .with_background_color(theme_bg_rgba(theme))
+            .with_visible(false)
             .with_devtools(cfg!(debug_assertions))
             .with_hotkeys_zoom(false)
             .with_bounds(WryRect {
@@ -78,9 +105,21 @@ impl SettingsWebViewHost {
         Ok(Self {
             hwnd,
             shown: false,
+            webview_visible: false,
             webview,
             _web_context: web_context,
         })
+    }
+
+    pub fn reveal_and_resize(&mut self, width: u32, height: u32) {
+        let _ = self.webview.set_bounds(WryRect {
+            position: LogicalPosition::new(0.0, 0.0).into(),
+            size: PhysicalSize::new(width.max(1), height.max(1)).into(),
+        });
+        if !self.webview_visible {
+            let _ = self.webview.set_visible(true);
+            self.webview_visible = true;
+        }
     }
 
     pub fn resize(&self, width: u32, height: u32) {

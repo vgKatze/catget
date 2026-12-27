@@ -101,76 +101,76 @@ impl DynamicWeatherPalette {
                 icon_glow: rgba(0.78, 0.62, 1.00, 0.34),
             },
 
-            // ── Light theme: airy pastel glass behind crisp dark text ──
+            // ── Light theme: crisp frosted pastel glass behind dark slate text ──
             (ResolvedTheme::Light, WeatherCondition::ClearDay) => Self {
-                bg_tint: rgba(0.72, 0.86, 1.00, 0.42),
-                hover_tint: rgba(0.62, 0.80, 0.98, 0.54),
-                border_tint: rgba(0.18, 0.50, 0.84, 0.28),
-                accent: rgba(0.92, 0.56, 0.04, 0.96),
-                icon_glow: rgba(1.00, 0.72, 0.18, 0.32),
+                bg_tint: rgba(0.84, 0.92, 1.00, 0.68),
+                hover_tint: rgba(0.76, 0.87, 0.99, 0.82),
+                border_tint: rgba(0.14, 0.42, 0.78, 0.34),
+                accent: rgba(0.90, 0.52, 0.02, 0.98),
+                icon_glow: rgba(1.00, 0.70, 0.16, 0.26),
             },
             (ResolvedTheme::Light, WeatherCondition::ClearNight) => Self {
-                bg_tint: rgba(0.76, 0.79, 0.94, 0.44),
-                hover_tint: rgba(0.68, 0.72, 0.90, 0.56),
-                border_tint: rgba(0.28, 0.34, 0.68, 0.28),
-                accent: rgba(0.32, 0.38, 0.76, 0.95),
-                icon_glow: rgba(0.42, 0.48, 0.88, 0.24),
+                bg_tint: rgba(0.86, 0.88, 0.97, 0.68),
+                hover_tint: rgba(0.78, 0.81, 0.94, 0.82),
+                border_tint: rgba(0.24, 0.30, 0.64, 0.32),
+                accent: rgba(0.28, 0.34, 0.74, 0.96),
+                icon_glow: rgba(0.38, 0.44, 0.84, 0.20),
             },
             (ResolvedTheme::Light, WeatherCondition::PartlyCloudyDay) => Self {
-                bg_tint: rgba(0.78, 0.88, 0.98, 0.42),
-                hover_tint: rgba(0.70, 0.82, 0.94, 0.54),
-                border_tint: rgba(0.26, 0.50, 0.76, 0.26),
-                accent: rgba(0.90, 0.56, 0.08, 0.95),
-                icon_glow: rgba(1.00, 0.76, 0.26, 0.26),
+                bg_tint: rgba(0.87, 0.92, 0.98, 0.68),
+                hover_tint: rgba(0.79, 0.87, 0.96, 0.82),
+                border_tint: rgba(0.22, 0.44, 0.70, 0.30),
+                accent: rgba(0.88, 0.52, 0.06, 0.96),
+                icon_glow: rgba(1.00, 0.72, 0.22, 0.22),
             },
             (ResolvedTheme::Light, WeatherCondition::PartlyCloudyNight) => Self {
-                bg_tint: rgba(0.78, 0.82, 0.92, 0.42),
-                hover_tint: rgba(0.70, 0.75, 0.88, 0.54),
-                border_tint: rgba(0.32, 0.38, 0.62, 0.26),
-                accent: rgba(0.34, 0.42, 0.72, 0.94),
-                icon_glow: rgba(0.46, 0.54, 0.84, 0.20),
+                bg_tint: rgba(0.87, 0.89, 0.95, 0.68),
+                hover_tint: rgba(0.79, 0.83, 0.92, 0.82),
+                border_tint: rgba(0.26, 0.32, 0.56, 0.30),
+                accent: rgba(0.30, 0.38, 0.68, 0.96),
+                icon_glow: rgba(0.42, 0.50, 0.80, 0.18),
             },
             (ResolvedTheme::Light, WeatherCondition::Cloudy) => Self {
-                bg_tint: rgba(0.82, 0.85, 0.89, 0.44),
-                hover_tint: rgba(0.74, 0.78, 0.84, 0.56),
-                border_tint: rgba(0.34, 0.40, 0.48, 0.24),
-                accent: rgba(0.36, 0.44, 0.56, 0.94),
-                icon_glow: rgba(0.46, 0.54, 0.66, 0.18),
+                bg_tint: rgba(0.89, 0.91, 0.94, 0.70),
+                hover_tint: rgba(0.82, 0.85, 0.90, 0.84),
+                border_tint: rgba(0.28, 0.34, 0.44, 0.28),
+                accent: rgba(0.30, 0.38, 0.50, 0.96),
+                icon_glow: rgba(0.42, 0.50, 0.62, 0.16),
             },
             (ResolvedTheme::Light, WeatherCondition::Fog) => Self {
-                bg_tint: rgba(0.84, 0.87, 0.88, 0.44),
-                hover_tint: rgba(0.76, 0.81, 0.83, 0.56),
-                border_tint: rgba(0.36, 0.44, 0.48, 0.24),
-                accent: rgba(0.36, 0.48, 0.54, 0.92),
-                icon_glow: rgba(0.48, 0.58, 0.62, 0.18),
+                bg_tint: rgba(0.90, 0.92, 0.93, 0.70),
+                hover_tint: rgba(0.83, 0.86, 0.88, 0.84),
+                border_tint: rgba(0.28, 0.36, 0.42, 0.28),
+                accent: rgba(0.30, 0.42, 0.50, 0.94),
+                icon_glow: rgba(0.42, 0.52, 0.58, 0.16),
             },
             (ResolvedTheme::Light, WeatherCondition::Drizzle) => Self {
-                bg_tint: rgba(0.74, 0.86, 0.94, 0.42),
-                hover_tint: rgba(0.64, 0.80, 0.90, 0.54),
-                border_tint: rgba(0.18, 0.50, 0.72, 0.28),
-                accent: rgba(0.10, 0.52, 0.82, 0.95),
-                icon_glow: rgba(0.24, 0.66, 0.96, 0.24),
+                bg_tint: rgba(0.84, 0.92, 0.97, 0.68),
+                hover_tint: rgba(0.75, 0.86, 0.94, 0.82),
+                border_tint: rgba(0.14, 0.44, 0.68, 0.32),
+                accent: rgba(0.06, 0.48, 0.80, 0.96),
+                icon_glow: rgba(0.20, 0.62, 0.92, 0.20),
             },
             (ResolvedTheme::Light, WeatherCondition::Rain) => Self {
-                bg_tint: rgba(0.70, 0.82, 0.96, 0.44),
-                hover_tint: rgba(0.60, 0.75, 0.92, 0.56),
-                border_tint: rgba(0.14, 0.42, 0.78, 0.30),
-                accent: rgba(0.06, 0.46, 0.86, 0.96),
-                icon_glow: rgba(0.18, 0.58, 0.98, 0.26),
+                bg_tint: rgba(0.82, 0.89, 0.98, 0.70),
+                hover_tint: rgba(0.73, 0.83, 0.95, 0.84),
+                border_tint: rgba(0.12, 0.38, 0.74, 0.34),
+                accent: rgba(0.04, 0.42, 0.84, 0.98),
+                icon_glow: rgba(0.16, 0.54, 0.94, 0.22),
             },
             (ResolvedTheme::Light, WeatherCondition::Snow) => Self {
-                bg_tint: rgba(0.84, 0.90, 0.98, 0.46),
-                hover_tint: rgba(0.76, 0.84, 0.96, 0.58),
-                border_tint: rgba(0.32, 0.54, 0.78, 0.28),
-                accent: rgba(0.22, 0.52, 0.84, 0.96),
-                icon_glow: rgba(0.46, 0.72, 0.98, 0.24),
+                bg_tint: rgba(0.90, 0.94, 0.99, 0.72),
+                hover_tint: rgba(0.83, 0.89, 0.97, 0.86),
+                border_tint: rgba(0.26, 0.46, 0.72, 0.30),
+                accent: rgba(0.18, 0.46, 0.80, 0.98),
+                icon_glow: rgba(0.42, 0.68, 0.96, 0.20),
             },
             (ResolvedTheme::Light, WeatherCondition::Thunderstorm) => Self {
-                bg_tint: rgba(0.80, 0.76, 0.94, 0.44),
-                hover_tint: rgba(0.72, 0.66, 0.90, 0.56),
-                border_tint: rgba(0.38, 0.26, 0.74, 0.30),
-                accent: rgba(0.42, 0.26, 0.82, 0.96),
-                icon_glow: rgba(0.56, 0.38, 0.94, 0.26),
+                bg_tint: rgba(0.88, 0.85, 0.97, 0.70),
+                hover_tint: rgba(0.80, 0.76, 0.94, 0.84),
+                border_tint: rgba(0.32, 0.22, 0.68, 0.34),
+                accent: rgba(0.38, 0.22, 0.78, 0.98),
+                icon_glow: rgba(0.52, 0.34, 0.90, 0.22),
             },
         }
     }
@@ -511,28 +511,28 @@ pub fn extract_music_palette(
             )
         }
         ResolvedTheme::Light => {
-            let bg_s = dom_s.clamp(0.14, 0.35);
-            let (br, bg, bb) = hsl_to_rgb(dom_h, bg_s, 0.87);
-            let (hr, hg, hb) = hsl_to_rgb(dom_h, (bg_s + 0.05).min(0.42), 0.80);
-            let (gr, gg, gb) = hsl_to_rgb(dom_h, dom_s.clamp(0.18, 0.38), 0.84);
-            let (mr, mg, mb) = hsl_to_rgb(dom_h, dom_s.clamp(0.12, 0.28), 0.89);
+            let bg_s = dom_s.clamp(0.12, 0.32);
+            let (br, bg, bb) = hsl_to_rgb(dom_h, bg_s, 0.90);
+            let (hr, hg, hb) = hsl_to_rgb(dom_h, (bg_s + 0.05).min(0.40), 0.85);
+            let (gr, gg, gb) = hsl_to_rgb(dom_h, dom_s.clamp(0.16, 0.36), 0.87);
+            let (mr, mg, mb) = hsl_to_rgb(dom_h, dom_s.clamp(0.10, 0.24), 0.92);
 
-            let a_s = acc_s.clamp(0.48, 0.78);
-            let (ar, ag, ab) = hsl_to_rgb(acc_h, a_s, 0.40);
-            let (a2r, a2g, a2b) = hsl_to_rgb(acc_h_secondary, (a_s * 0.92).clamp(0.46, 0.80), 0.44);
-            let (ahr, ahg, ahb) = hsl_to_rgb(acc_h, a_s, 0.33);
-            let (bdr, bdg, bdb) = hsl_to_rgb(acc_h, a_s.min(0.60), 0.38);
+            let a_s = acc_s.clamp(0.50, 0.80);
+            let (ar, ag, ab) = hsl_to_rgb(acc_h, a_s, 0.38);
+            let (a2r, a2g, a2b) = hsl_to_rgb(acc_h_secondary, (a_s * 0.92).clamp(0.46, 0.80), 0.42);
+            let (ahr, ahg, ahb) = hsl_to_rgb(acc_h, a_s, 0.31);
+            let (bdr, bdg, bdb) = hsl_to_rgb(acc_h, a_s.min(0.55), 0.34);
 
             (
-                rgba(br, bg, bb, 0.36),
-                rgba(hr, hg, hb, 0.48),
-                rgba(gr, gg, gb, 0.36),
-                rgba(mr, mg, mb, 0.14),
+                rgba(br, bg, bb, 0.66),
+                rgba(hr, hg, hb, 0.78),
+                rgba(gr, gg, gb, 0.30),
+                rgba(mr, mg, mb, 0.12),
                 rgba(ar, ag, ab, 0.96),
                 rgba(a2r, a2g, a2b, 0.92),
                 rgba(ahr, ahg, ahb, 1.0),
-                rgba(ar, ag, ab, 0.16),
-                rgba(bdr, bdg, bdb, 0.26),
+                rgba(ar, ag, ab, 0.15),
+                rgba(bdr, bdg, bdb, 0.28),
             )
         }
     };

@@ -1,17 +1,27 @@
-import { FolderOpen, ShieldCheck, Sun, Music2 } from 'lucide-react';
+import {
+  Download,
+  ExternalLink,
+  FolderOpen,
+  Loader2,
+  Music2,
+  RefreshCw,
+  ShieldCheck,
+  Sun,
+} from 'lucide-react';
 import { GroupedSection, RowDivider, SettingRow } from '../components/GroupedSection';
 import type { getStrings } from '../i18n';
-import type { Config, WeatherProvider } from '../types';
+import type { Config } from '../types';
 
-function providerLabel(p: WeatherProvider): string {
-  switch (p) {
-    case 'open_meteo':
-      return 'Open-Meteo';
-    case 'met_norway':
-      return 'MET Norway';
-    case 'wttr_in':
-      return 'wttr.in';
-  }
+export interface UpdateStateFallback {
+  status: string;
+  current_version: string;
+  latest_version: string | null;
+  release_url: string | null;
+  release_notes: string | null;
+  download_url: string | null;
+  sha256_url: string | null;
+  error: string | null;
+  checked_at: string | null;
 }
 
 interface AboutTabProps {
@@ -20,8 +30,69 @@ interface AboutTabProps {
   version: string;
   configPath: string;
   lyricsCachePath: string;
+  update?: UpdateStateFallback;
   onOpenConfig: () => void;
   onOpenLyricsCache: () => void;
+  onCheckForUpdates?: () => void;
+  onInstallUpdate?: () => void;
+  onOpenReleaseUrl?: () => void;
+}
+
+function getUpdateBadge(
+  status: string,
+  latestVersion: string | null | undefined,
+  isTr: boolean
+): { label: string; color: string; background: string } {
+  switch (status) {
+    case 'checking':
+      return {
+        label: isTr ? 'Denetleniyor...' : 'Checking...',
+        color: 'var(--accent)',
+        background: 'var(--accent-soft)',
+      };
+    case 'up_to_date':
+      return {
+        label: isTr ? 'Güncel' : 'Up to date',
+        color: 'var(--ios-green)',
+        background: 'rgba(52, 199, 89, 0.14)',
+      };
+    case 'update_available':
+      return {
+        label: latestVersion
+          ? isTr
+            ? `Güncelleme mevcut v${latestVersion}`
+            : `Update available v${latestVersion}`
+          : isTr
+            ? 'Güncelleme mevcut'
+            : 'Update available',
+        color: 'var(--accent)',
+        background: 'var(--accent-soft)',
+      };
+    case 'downloading':
+      return {
+        label: isTr ? 'İndiriliyor...' : 'Downloading...',
+        color: 'var(--accent)',
+        background: 'var(--accent-soft)',
+      };
+    case 'installing':
+      return {
+        label: isTr ? 'Kuruluyor...' : 'Installing...',
+        color: 'var(--accent)',
+        background: 'var(--accent-soft)',
+      };
+    case 'error':
+      return {
+        label: isTr ? 'Hata' : 'Error',
+        color: 'var(--ios-red)',
+        background: 'rgba(255, 59, 48, 0.14)',
+      };
+    default:
+      return {
+        label: isTr ? 'Hazır' : 'Idle',
+        color: 'var(--text-secondary)',
+        background: 'var(--bg-input)',
+      };
+  }
 }
 
 export function AboutTab({
@@ -30,18 +101,53 @@ export function AboutTab({
   version,
   configPath,
   lyricsCachePath,
+  update,
   onOpenConfig,
   onOpenLyricsCache,
+  onCheckForUpdates,
+  onInstallUpdate,
+  onOpenReleaseUrl,
 }: AboutTabProps) {
+  const isTr = config.general.language === 'tr';
+  const aboutStrings = t.about as typeof t.about & {
+    updatesTitle?: string;
+    checkForUpdates?: string;
+    installUpdate?: string;
+    viewRelease?: string;
+    releaseNotes?: string;
+  };
+
+  const status = update?.status ?? 'idle';
+  const currentVersion = update?.current_version || version;
+  const isBusy =
+    status === 'checking' || status === 'downloading' || status === 'installing';
+  const badge = getUpdateBadge(status, update?.latest_version, isTr);
+  const canInstall = status === 'update_available' && Boolean(update?.download_url);
+
+  const statusSubtitle =
+    status === 'error' && update?.error
+      ? update.error
+      : status === 'update_available' && update?.latest_version
+        ? isTr
+          ? `v${currentVersion} → v${update.latest_version} indirilmeye hazır`
+          : `v${currentVersion} → v${update.latest_version} ready to install`
+        : update?.checked_at
+          ? isTr
+            ? `Son denetim: ${update.checked_at}`
+            : `Last checked: ${update.checked_at}`
+          : isTr
+            ? 'GitHub Releases üzerinden yeni sürümleri denetleyin'
+            : 'Check GitHub Releases for new versions';
+
   return (
     <div className="flex flex-col gap-5 pb-6">
       <div className="ios-card flex items-center gap-4 p-5">
         <div
           className="relative flex h-[56px] w-[56px] shrink-0 items-center justify-center rounded-[15px]"
           style={{
-            background: 'linear-gradient(155deg, #2B5CAA 0%, #193264 100%)',
+            background: 'linear-gradient(155deg, #3B82F6 0%, #1E40AF 100%)',
             boxShadow:
-              'inset 0 1px 0 rgba(255,255,255,0.35), 0 8px 20px rgba(25,50,100,0.35)',
+              'inset 0 1px 0 rgba(255,255,255,0.40), 0 8px 20px rgba(30,64,175,0.28)',
           }}
         >
           <Sun size={22} className="-translate-x-1.5 -translate-y-1.5 text-[#FFD04B]" />
@@ -66,7 +172,7 @@ export function AboutTab({
                 color: 'var(--accent)',
               }}
             >
-              v{version}
+              v{currentVersion}
             </span>
           </div>
           <p
@@ -78,20 +184,109 @@ export function AboutTab({
         </div>
       </div>
 
-      <GroupedSection title={t.about.specsTitle}>
-        <SpecRow label={t.about.engineK} value={t.about.engineV} />
-        <SpecRow divider label={t.about.settingsK} value={t.about.settingsV} />
-        <SpecRow divider label={t.about.designK} value={t.about.designV} />
-        <SpecRow divider label={t.about.weatherK} value={providerLabel(config.weather.provider)} />
-        <SpecRow
-          divider
-          label={t.about.locationModeK}
-          value={
-            config.weather.auto_location && config.weather.location_consent_granted
-              ? t.about.locationAuto
-              : t.about.locationManual
-          }
-        />
+      <GroupedSection
+        title={aboutStrings.updatesTitle ?? (isTr ? 'GÜNCELLEMELER' : 'UPDATES')}
+      >
+        <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+          <div className="min-w-0 flex-1">
+            <div
+              className="tabular-nums text-[13.5px] leading-snug font-medium"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {isTr ? 'Mevcut Sürüm' : 'Current Version'}: v{currentVersion}
+            </div>
+            <div
+              className="mt-0.5 text-[12px] leading-snug"
+              style={{
+                color:
+                  status === 'error' && update?.error
+                    ? 'var(--ios-red)'
+                    : 'var(--text-secondary)',
+              }}
+            >
+              {statusSubtitle}
+            </div>
+          </div>
+
+          <span
+            className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1 text-[11.5px] font-semibold tabular-nums"
+            style={{
+              color: badge.color,
+              background: badge.background,
+            }}
+          >
+            {isBusy && <Loader2 size={12} className="animate-spin" />}
+            <span>{badge.label}</span>
+          </span>
+        </div>
+
+        {update?.release_notes && (
+          <>
+            <RowDivider />
+            <div className="px-4 py-3">
+              <div
+                className="text-[11.5px] font-semibold"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {aboutStrings.releaseNotes ?? (isTr ? 'Sürüm Notları' : 'Release Notes')}
+              </div>
+              <p
+                className="selectable mt-1 mb-0 line-clamp-4 text-[12px] leading-relaxed whitespace-pre-line"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                {update.release_notes}
+              </p>
+            </div>
+          </>
+        )}
+
+        <RowDivider />
+        <div className="flex flex-wrap items-center gap-2 px-4 py-3">
+          <button
+            type="button"
+            onClick={onCheckForUpdates}
+            disabled={isBusy}
+            className="ios-button"
+          >
+            {isBusy ? (
+              <Loader2 size={13} className="animate-spin" />
+            ) : (
+              <RefreshCw size={13} />
+            )}
+            <span>
+              {aboutStrings.checkForUpdates ??
+                (isTr ? 'Güncellemeleri Denetle' : 'Check for Updates')}
+            </span>
+          </button>
+
+          {canInstall && (
+            <button
+              type="button"
+              onClick={onInstallUpdate}
+              className="ios-button ios-button-accent"
+            >
+              <Download size={13} />
+              <span>
+                {aboutStrings.installUpdate ??
+                  (isTr ? 'İndir ve Kur' : 'Download & Install')}
+              </span>
+            </button>
+          )}
+
+          {update?.release_url && (
+            <button
+              type="button"
+              onClick={onOpenReleaseUrl}
+              className="ios-button"
+            >
+              <ExternalLink size={13} />
+              <span>
+                {aboutStrings.viewRelease ??
+                  (isTr ? 'Sürümü Görüntüle' : 'View Release')}
+              </span>
+            </button>
+          )}
+        </div>
       </GroupedSection>
 
       <GroupedSection title={t.about.privacyTitle}>
@@ -145,31 +340,6 @@ export function AboutTab({
           }
         />
       </GroupedSection>
-    </div>
-  );
-}
-
-function SpecRow({
-  label,
-  value,
-  divider = false,
-}: {
-  label: string;
-  value: string;
-  divider?: boolean;
-}) {
-  return (
-    <div className="relative flex items-center justify-between gap-4 px-4 py-2.5 text-[13px]">
-      {divider && (
-        <div
-          className="pointer-events-none absolute top-0 right-4 left-4 h-[1px]"
-          style={{ background: 'var(--separator)' }}
-        />
-      )}
-      <span style={{ color: 'var(--text-secondary)' }}>{label}</span>
-      <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
-        {value}
-      </span>
     </div>
   );
 }

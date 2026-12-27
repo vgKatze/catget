@@ -1,22 +1,38 @@
 use std::f32::consts::PI;
+use std::mem::size_of;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Condvar, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use windows::core::GUID;
-use windows::Win32::Foundation::{BOOL, RPC_E_CHANGED_MODE};
-use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
+use serde::Serialize;
+use tracing::warn;
+use windows::core::{implement, Interface, GUID, HRESULT, PROPVARIANT};
+use windows::Win32::Foundation::{CloseHandle, BOOL, RPC_E_CHANGED_MODE};
 use windows::Win32::Media::Audio::{
-    eConsole, eMultimedia, eRender, IAudioCaptureClient, IAudioClient, IMMDevice,
-    IMMDeviceEnumerator, MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT,
-    AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, WAVEFORMATEX, WAVEFORMATEXTENSIBLE,
-    WAVE_FORMAT_PCM,
+    eConsole, eMultimedia, eRender, ActivateAudioInterfaceAsync, AudioSessionStateActive,
+    IActivateAudioInterfaceAsyncOperation, IActivateAudioInterfaceCompletionHandler,
+    IActivateAudioInterfaceCompletionHandler_Impl, IAudioCaptureClient, IAudioClient,
+    IAudioSessionControl2, IAudioSessionManager2, IMMDevice, IMMDeviceEnumerator,
+    ISimpleAudioVolume, MMDeviceEnumerator, AUDCLNT_BUFFERFLAGS_SILENT, AUDCLNT_SHAREMODE_SHARED,
+    AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM, AUDCLNT_STREAMFLAGS_LOOPBACK,
+    AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, AUDIOCLIENT_ACTIVATION_PARAMS,
+    AUDIOCLIENT_ACTIVATION_PARAMS_0, AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+    AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS, PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+    VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, WAVEFORMATEX, WAVEFORMATEXTENSIBLE, WAVE_FORMAT_PCM,
 };
 use windows::Win32::System::Com::{
-    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, CLSCTX_ALL,
+    CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize, BLOB, CLSCTX_ALL,
     COINIT_MULTITHREADED,
 };
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT,
+    PROCESS_QUERY_LIMITED_INFORMATION,
+};
+use windows::Win32::System::Variant::VT_BLOB;
 
 pub const AUDIO_VIZ_BANDS: usize = 8;
 
@@ -55,6 +71,12 @@ const AGC_ATTACK: f32 = 1.0;
 const AGC_DECAY: f32 = 0.988;
 const AGC_FLOOR: f32 = 0.012;
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AudioAppInfo {
+    pub exe_name: String,
+    pub display_name: String,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 pub struct AudioVizSnapshot {
     /// 8 perceptual frequency bands in `[0.0, 1.0]`:
@@ -65,10 +87,12 @@ pub struct AudioVizSnapshot {
     /// Overall peak loudness in `[0.0, 1.0]`.
     #[allow(dead_code)]
     pub peak: f32,
-    /// Current system master endpoint volume in `[0.0, 1.0]`.
+    /// Current target music app session volume in `[0.0, 1.0]`.
     pub volume: f32,
-    /// Current system master endpoint mute state.
+    /// Current target music app session mute state.
     pub muted: bool,
+    /// `true` when at least one matching audio session exists for the target music app.
+    pub volume_available: bool,
     /// `true` when WASAPI loopback is capturing active non-silent audio.
     pub active: bool,
 }
@@ -77,6 +101,8 @@ pub struct AudioVizSnapshot {
 struct WakeState {
     active: bool,
     shutdown: bool,
+    eq_source_dirty: bool,
+    apps_refresh_requested: bool,
 }
 
 struct SharedState {
@@ -85,9 +111,13 @@ struct SharedState {
     peak: AtomicU32,
     volume: AtomicU32,
     muted: AtomicBool,
+    volume_available: AtomicBool,
     active: AtomicBool,
     pending_volume: AtomicU32,
     pending_toggle_mute: AtomicBool,
+    volume_target_exe: Mutex<String>,
+    eq_source: Mutex<String>,
+    available_apps: Mutex<Vec<AudioAppInfo>>,
     wake_lock: Mutex<WakeState>,
     wake_cv: Condvar,
 }
@@ -100,9 +130,13 @@ impl SharedState {
             peak: AtomicU32::new(0.0f32.to_bits()),
             volume: AtomicU32::new(0.0f32.to_bits()),
             muted: AtomicBool::new(false),
+            volume_available: AtomicBool::new(false),
             active: AtomicBool::new(false),
             pending_volume: AtomicU32::new(NO_PENDING_VOLUME),
             pending_toggle_mute: AtomicBool::new(false),
+            volume_target_exe: Mutex::new("spotify.exe".to_string()),
+            eq_source: Mutex::new("system".to_string()),
+            available_apps: Mutex::new(Vec::new()),
             wake_lock: Mutex::new(WakeState::default()),
             wake_cv: Condvar::new(),
         }
@@ -117,10 +151,11 @@ impl SharedState {
         self.active.store(active, Ordering::Relaxed);
     }
 
-    fn store_endpoint(&self, volume: f32, muted: bool) {
+    fn store_app_volume(&self, volume: f32, muted: bool, available: bool) {
         self.volume
             .store(volume.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
         self.muted.store(muted, Ordering::Relaxed);
+        self.volume_available.store(available, Ordering::Relaxed);
     }
 
     fn has_pending_control(&self) -> bool {
@@ -154,6 +189,55 @@ impl AudioVizService {
         }
     }
 
+    pub fn set_volume_target_exe(&self, exe_lower: Option<String>) {
+        let target = exe_lower
+            .map(|s| s.trim().to_ascii_lowercase())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "spotify.exe".to_string());
+        if let Ok(mut cur) = self.shared.volume_target_exe.lock() {
+            if *cur != target {
+                *cur = target;
+                if let Ok(mut st) = self.shared.wake_lock.lock() {
+                    st.eq_source_dirty = true;
+                }
+                self.shared.wake_cv.notify_all();
+            }
+        }
+    }
+
+    pub fn set_eq_source(&self, source: String) {
+        let trimmed = source.trim().to_string();
+        let next = if trimmed.is_empty() {
+            "system".to_string()
+        } else {
+            trimmed
+        };
+        if let Ok(mut cur) = self.shared.eq_source.lock() {
+            if *cur != next {
+                *cur = next;
+                if let Ok(mut st) = self.shared.wake_lock.lock() {
+                    st.eq_source_dirty = true;
+                }
+                self.shared.wake_cv.notify_all();
+            }
+        }
+    }
+
+    pub fn refresh_audio_apps(&self) {
+        if let Ok(mut st) = self.shared.wake_lock.lock() {
+            st.apps_refresh_requested = true;
+            self.shared.wake_cv.notify_all();
+        }
+    }
+
+    pub fn available_audio_apps(&self) -> Vec<AudioAppInfo> {
+        self.shared
+            .available_apps
+            .lock()
+            .map(|v| v.clone())
+            .unwrap_or_default()
+    }
+
     pub fn snapshot(&self) -> AudioVizSnapshot {
         let bands = std::array::from_fn(|i| {
             f32::from_bits(self.shared.bands[i].load(Ordering::Relaxed)).clamp(0.0, 1.0)
@@ -164,6 +248,7 @@ impl AudioVizService {
             peak: f32::from_bits(self.shared.peak.load(Ordering::Relaxed)).clamp(0.0, 1.0),
             volume: f32::from_bits(self.shared.volume.load(Ordering::Relaxed)).clamp(0.0, 1.0),
             muted: self.shared.muted.load(Ordering::Relaxed),
+            volume_available: self.shared.volume_available.load(Ordering::Relaxed),
             active: self.shared.active.load(Ordering::Relaxed),
         }
     }
@@ -479,23 +564,326 @@ fn device_id_string(device: &IMMDevice) -> Option<String> {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum EqCaptureTarget {
+    SystemLoopback,
+    ProcessLoopback(u32),
+    MissingApp,
+}
+
+#[implement(IActivateAudioInterfaceCompletionHandler)]
+struct ActivationCompletionHandler {
+    tx: mpsc::SyncSender<()>,
+}
+
+impl IActivateAudioInterfaceCompletionHandler_Impl for ActivationCompletionHandler_Impl {
+    fn ActivateCompleted(
+        &self,
+        _activateoperation: Option<&IActivateAudioInterfaceAsyncOperation>,
+    ) -> windows::core::Result<()> {
+        let _ = self.tx.try_send(());
+        Ok(())
+    }
+}
+
+fn process_exe_basename_lower(pid: u32) -> Option<String> {
+    if pid == 0 {
+        return None;
+    }
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 260];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(
+            handle,
+            PROCESS_NAME_FORMAT(0),
+            windows::core::PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
+        let _ = CloseHandle(handle);
+        if !ok || len == 0 {
+            return None;
+        }
+        let full = String::from_utf16_lossy(&buf[..len as usize]);
+        let base = full.rsplit(['\\', '/']).next()?.to_ascii_lowercase();
+        (!base.is_empty()).then_some(base)
+    }
+}
+
+fn friendly_exe_display_name(exe_lower: &str, session_display: &str) -> String {
+    let trimmed = session_display.trim();
+    if !trimmed.is_empty() && !trimmed.starts_with('@') && trimmed.len() <= 36 {
+        return trimmed.to_string();
+    }
+    match exe_lower {
+        "spotify.exe" => "Spotify".to_string(),
+        "chrome.exe" => "Chrome".to_string(),
+        "msedge.exe" => "Edge".to_string(),
+        "firefox.exe" => "Firefox".to_string(),
+        "brave.exe" => "Brave".to_string(),
+        "opera.exe" => "Opera".to_string(),
+        "vlc.exe" => "VLC".to_string(),
+        "discord.exe" => "Discord".to_string(),
+        "spotube.exe" => "Spotube".to_string(),
+        "tidal.exe" => "TIDAL".to_string(),
+        "deezer.exe" => "Deezer".to_string(),
+        "foobar2000.exe" => "foobar2000".to_string(),
+        "applemusic.exe" => "Apple Music".to_string(),
+        _ => {
+            let stem = exe_lower.strip_suffix(".exe").unwrap_or(exe_lower);
+            let mut chars = stem.chars();
+            match chars.next() {
+                Some(c) => c.to_uppercase().collect::<String>() + chars.as_str(),
+                None => exe_lower.to_string(),
+            }
+        }
+    }
+}
+
+struct SessionEntry {
+    pid: u32,
+    exe_lower: String,
+    display_name: String,
+    is_active: bool,
+    volume: Option<ISimpleAudioVolume>,
+}
+
+fn exe_matches(exe_lower: &str, target_lower: &str) -> bool {
+    let t = target_lower.trim().to_ascii_lowercase();
+    if t.is_empty() {
+        return false;
+    }
+    let e_stem = exe_lower.strip_suffix(".exe").unwrap_or(exe_lower);
+    let t_stem = t.strip_suffix(".exe").unwrap_or(&t);
+    exe_lower == t || e_stem == t_stem
+}
+
+fn enumerate_audio_sessions(device: &IMMDevice) -> Vec<SessionEntry> {
+    let mut entries = Vec::new();
+    let Ok(mgr) = (unsafe { device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) }) else {
+        return entries;
+    };
+    let Ok(enumerator) = (unsafe { mgr.GetSessionEnumerator() }) else {
+        return entries;
+    };
+    let count = unsafe { enumerator.GetCount().unwrap_or(0) };
+    for i in 0..count {
+        let Ok(ctrl) = (unsafe { enumerator.GetSession(i) }) else {
+            continue;
+        };
+        let Ok(ctrl2) = ctrl.cast::<IAudioSessionControl2>() else {
+            continue;
+        };
+        let pid = unsafe { ctrl2.GetProcessId().unwrap_or(0) };
+        if pid == 0 {
+            continue;
+        }
+        let Some(exe_lower) = process_exe_basename_lower(pid) else {
+            continue;
+        };
+        let raw_display = unsafe {
+            ctrl.GetDisplayName()
+                .ok()
+                .map(|pw| {
+                    let s = pw.to_string().unwrap_or_default();
+                    CoTaskMemFree(Some(pw.0 as *const _));
+                    s
+                })
+                .unwrap_or_default()
+        };
+        let is_active = unsafe { ctrl.GetState().ok() == Some(AudioSessionStateActive) };
+        let volume = ctrl.cast::<ISimpleAudioVolume>().ok();
+        let display_name = friendly_exe_display_name(&exe_lower, &raw_display);
+        entries.push(SessionEntry {
+            pid,
+            exe_lower,
+            display_name,
+            is_active,
+            volume,
+        });
+    }
+    entries
+}
+
+fn update_available_apps_cache(entries: &[SessionEntry], shared: &SharedState) {
+    let mut apps: Vec<AudioAppInfo> = Vec::new();
+    for e in entries {
+        if !apps.iter().any(|a| a.exe_name == e.exe_lower) {
+            apps.push(AudioAppInfo {
+                exe_name: e.exe_lower.clone(),
+                display_name: e.display_name.clone(),
+            });
+        }
+    }
+    apps.sort_by(|a, b| {
+        a.display_name
+            .to_ascii_lowercase()
+            .cmp(&b.display_name.to_ascii_lowercase())
+    });
+    if let Ok(mut guard) = shared.available_apps.lock() {
+        *guard = apps;
+    }
+}
+
+fn find_root_pid_for_exe(target_exe_lower: &str) -> Option<u32> {
+    unsafe {
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0).ok()?;
+        let mut entry = PROCESSENTRY32W {
+            dwSize: size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        let mut matches: Vec<(u32, u32)> = Vec::new(); // (pid, ppid)
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                let len = entry
+                    .szExeFile
+                    .iter()
+                    .position(|&c| c == 0)
+                    .unwrap_or(entry.szExeFile.len());
+                let name = String::from_utf16_lossy(&entry.szExeFile[..len]).to_ascii_lowercase();
+                if exe_matches(&name, target_exe_lower) {
+                    matches.push((entry.th32ProcessID, entry.th32ParentProcessID));
+                }
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+        if matches.is_empty() {
+            return None;
+        }
+        // Prefer the root process whose parent is NOT another process of the same exe
+        // so PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE covers all child workers.
+        let pids: Vec<u32> = matches.iter().map(|&(p, _)| p).collect();
+        matches
+            .iter()
+            .find(|&&(_, ppid)| !pids.contains(&ppid))
+            .map(|&(p, _)| p)
+            .or_else(|| Some(matches[0].0))
+    }
+}
+
+fn resolve_eq_target(
+    entries: &[SessionEntry],
+    eq_source: &str,
+    active_player_exe: &str,
+) -> EqCaptureTarget {
+    let trimmed = eq_source.trim();
+    if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("system") {
+        return EqCaptureTarget::SystemLoopback;
+    }
+    let target_exe = if trimmed.eq_ignore_ascii_case("active_player") {
+        active_player_exe
+    } else if let Some(rest) = trimmed.strip_prefix("app:") {
+        rest.trim()
+    } else {
+        trimmed
+    };
+    if target_exe.is_empty() {
+        return EqCaptureTarget::MissingApp;
+    }
+    // Prefer root PID from process snapshot for tree loopback; fall back to active audio session PID.
+    if let Some(root_pid) = find_root_pid_for_exe(target_exe) {
+        return EqCaptureTarget::ProcessLoopback(root_pid);
+    }
+    if let Some(active) = entries
+        .iter()
+        .find(|e| e.is_active && exe_matches(&e.exe_lower, target_exe))
+    {
+        return EqCaptureTarget::ProcessLoopback(active.pid);
+    }
+    if let Some(any) = entries.iter().find(|e| exe_matches(&e.exe_lower, target_exe)) {
+        return EqCaptureTarget::ProcessLoopback(any.pid);
+    }
+    EqCaptureTarget::MissingApp
+}
+
+/// Applies pending volume/mute changes strictly to audio sessions matching `target_exe_lower`.
+/// NEVER modifies the system master endpoint volume.
+fn apply_pending_to_app_sessions(
+    entries: &[SessionEntry],
+    target_exe_lower: &str,
+    shared: &SharedState,
+) {
+    let pending_vol = shared
+        .pending_volume
+        .swap(NO_PENDING_VOLUME, Ordering::AcqRel);
+    let pending_mute = shared.pending_toggle_mute.swap(false, Ordering::AcqRel);
+
+    let matched: Vec<&SessionEntry> = entries
+        .iter()
+        .filter(|e| e.volume.is_some() && exe_matches(&e.exe_lower, target_exe_lower))
+        .collect();
+
+    if matched.is_empty() {
+        shared.store_app_volume(0.0, false, false);
+        return;
+    }
+
+    if pending_vol != NO_PENDING_VOLUME {
+        let level = f32::from_bits(pending_vol).clamp(0.0, 1.0);
+        for entry in &matched {
+            if let Some(ref vol) = entry.volume {
+                unsafe {
+                    let _ = vol.SetMasterVolume(level, std::ptr::null());
+                    if level > 0.0 {
+                        if let Ok(muted) = vol.GetMute() {
+                            if muted.as_bool() {
+                                let _ = vol.SetMute(BOOL::from(false), std::ptr::null());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    let primary = matched
+        .iter()
+        .find(|e| e.is_active)
+        .copied()
+        .unwrap_or(matched[0]);
+
+    if pending_mute {
+        if let Some(ref pvol) = primary.volume {
+            let cur_mute = unsafe { pvol.GetMute().map(|b| b.as_bool()).unwrap_or(false) };
+            let next_mute = !cur_mute;
+            for entry in &matched {
+                if let Some(ref vol) = entry.volume {
+                    unsafe {
+                        let _ = vol.SetMute(BOOL::from(next_mute), std::ptr::null());
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(ref pvol) = primary.volume {
+        unsafe {
+            let v = pvol.GetMasterVolume().unwrap_or(1.0);
+            let m = pvol.GetMute().map(|b| b.as_bool()).unwrap_or(false);
+            shared.store_app_volume(v, m, true);
+        }
+    } else {
+        shared.store_app_volume(0.0, false, false);
+    }
+}
+
 struct CaptureSession {
     audio_client: IAudioClient,
     capture_client: IAudioCaptureClient,
-    endpoint_volume: Option<IAudioEndpointVolume>,
     device_id: Option<String>,
+    target: EqCaptureTarget,
     format: CaptureFormat,
 }
 
 impl CaptureSession {
-    fn open() -> Option<Self> {
+    fn open_system_loopback() -> Option<Self> {
         unsafe {
             let device = default_render_device()?;
             let device_id = device_id_string(&device);
-
-            let endpoint_volume = device
-                .Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None)
-                .ok();
 
             let audio_client: IAudioClient = device.Activate(CLSCTX_ALL, None).ok()?;
             let pwfx = audio_client.GetMixFormat().ok()?;
@@ -519,8 +907,8 @@ impl CaptureSession {
                 Some(Self {
                     audio_client,
                     capture_client,
-                    endpoint_volume,
                     device_id,
+                    target: EqCaptureTarget::SystemLoopback,
                     format,
                 })
             })();
@@ -530,11 +918,102 @@ impl CaptureSession {
         }
     }
 
-    fn apply_pending_and_refresh(&self, shared: &SharedState) {
-        let Some(ref ep) = self.endpoint_volume else {
-            return;
-        };
-        apply_pending_to_endpoint(ep, shared);
+    fn open_process_loopback(target_pid: u32) -> Result<Self, HRESULT> {
+        unsafe {
+            let mut params = AUDIOCLIENT_ACTIVATION_PARAMS {
+                ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
+                Anonymous: AUDIOCLIENT_ACTIVATION_PARAMS_0 {
+                    ProcessLoopbackParams: AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS {
+                        TargetProcessId: target_pid,
+                        ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_INCLUDE_TARGET_PROCESS_TREE,
+                    },
+                },
+            };
+
+            // Exact Win32 PROPVARIANT layout for VT_BLOB so Drop never frees stack `params`.
+            #[repr(C)]
+            struct RawBlobPropVariant {
+                vt: u16,
+                reserved1: u16,
+                reserved2: u16,
+                reserved3: u16,
+                blob: BLOB,
+            }
+            let pv_raw = RawBlobPropVariant {
+                vt: VT_BLOB.0,
+                reserved1: 0,
+                reserved2: 0,
+                reserved3: 0,
+                blob: BLOB {
+                    cbSize: size_of::<AUDIOCLIENT_ACTIVATION_PARAMS>() as u32,
+                    pBlobData: (&mut params as *mut AUDIOCLIENT_ACTIVATION_PARAMS) as *mut u8,
+                },
+            };
+            let pv_ptr = (&pv_raw as *const RawBlobPropVariant) as *const PROPVARIANT;
+
+            let (tx, rx) = mpsc::sync_channel::<()>(1);
+            let handler: IActivateAudioInterfaceCompletionHandler =
+                ActivationCompletionHandler { tx }.into();
+
+            let op = ActivateAudioInterfaceAsync(
+                VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK,
+                &IAudioClient::IID,
+                Some(pv_ptr),
+                &handler,
+            )
+            .map_err(|e| e.code())?;
+
+            if rx.recv_timeout(Duration::from_millis(1500)).is_err() {
+                return Err(HRESULT(-1));
+            }
+
+            let mut activate_hr = HRESULT(0);
+            let mut unk = None;
+            op.GetActivateResult(&mut activate_hr, &mut unk)
+                .map_err(|e| e.code())?;
+            if activate_hr.is_err() {
+                return Err(activate_hr);
+            }
+            let audio_client: IAudioClient = unk
+                .ok_or(HRESULT(-1))?
+                .cast()
+                .map_err(|e| e.code())?;
+
+            // Process loopback IAudioClient does NOT support GetMixFormat(); initialize directly
+            // with 48 kHz stereo IEEE float32 and let WASAPI auto-convert.
+            let wfx = WAVEFORMATEX {
+                wFormatTag: WAVE_FORMAT_IEEE_FLOAT,
+                nChannels: 2,
+                nSamplesPerSec: 48_000,
+                nAvgBytesPerSec: 48_000 * 2 * 4,
+                nBlockAlign: 8,
+                wBitsPerSample: 32,
+                cbSize: 0,
+            };
+            let flags = AUDCLNT_STREAMFLAGS_LOOPBACK
+                | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
+                | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
+            audio_client
+                .Initialize(AUDCLNT_SHAREMODE_SHARED, flags, 1_000_000, 0, &wfx, None)
+                .map_err(|e| e.code())?;
+            let capture_client: IAudioCaptureClient = audio_client
+                .GetService()
+                .map_err(|e| e.code())?;
+            audio_client.Start().map_err(|e| e.code())?;
+
+            Ok(Self {
+                audio_client,
+                capture_client,
+                device_id: None,
+                target: EqCaptureTarget::ProcessLoopback(target_pid),
+                format: CaptureFormat {
+                    format: SampleFormat::Float32,
+                    channels: 2,
+                    sample_rate: 48_000,
+                    block_align: 8,
+                },
+            })
+        }
     }
 
     /// Reads available loopback packets. Returns `Err(())` if the device was invalidated.
@@ -629,61 +1108,29 @@ impl Drop for CaptureSession {
     }
 }
 
-fn open_default_endpoint_volume() -> Option<IAudioEndpointVolume> {
-    let device = default_render_device()?;
-    unsafe { device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None).ok() }
-}
-
-fn apply_pending_to_endpoint(ep: &IAudioEndpointVolume, shared: &SharedState) {
-    let pending_vol = shared
-        .pending_volume
-        .swap(NO_PENDING_VOLUME, Ordering::AcqRel);
-    if pending_vol != NO_PENDING_VOLUME {
-        let level = f32::from_bits(pending_vol).clamp(0.0, 1.0);
-        unsafe {
-            let _ = ep.SetMasterVolumeLevelScalar(level, std::ptr::null());
-            if level > 0.0 {
-                if let Ok(muted) = ep.GetMute() {
-                    if muted.as_bool() {
-                        let _ = ep.SetMute(BOOL::from(false), std::ptr::null());
-                    }
-                }
-            }
-        }
-    }
-
-    if shared.pending_toggle_mute.swap(false, Ordering::AcqRel) {
-        unsafe {
-            if let Ok(muted) = ep.GetMute() {
-                let _ = ep.SetMute(BOOL::from(!muted.as_bool()), std::ptr::null());
-            }
-        }
-    }
-
-    unsafe {
-        let vol = ep.GetMasterVolumeLevelScalar().unwrap_or(0.0);
-        let muted = ep.GetMute().map(|b| b.as_bool()).unwrap_or(false);
-        shared.store_endpoint(vol, muted);
-    }
-}
-
 fn worker_main(shared: Arc<SharedState>) {
     let _com = ComGuard::init_mta();
     let mut analyzer = SpectrumAnalyzer::new(48_000);
     let mut smooth_bands = [0.0f32; AUDIO_VIZ_BANDS];
     let mut smooth_peak = 0.0f32;
     let mut session: Option<CaptureSession> = None;
-    let mut last_endpoint_poll = Instant::now() - Duration::from_secs(10);
+    let mut last_session_poll = Instant::now() - Duration::from_secs(10);
     let mut last_device_check = Instant::now() - Duration::from_secs(10);
     let mut last_open_attempt = Instant::now() - Duration::from_secs(10);
+    let mut process_loopback_unsupported = false;
 
     loop {
-        let (active, shutdown) = {
+        let (active, shutdown, eq_dirty, apps_refresh) = {
             let mut guard = match shared.wake_lock.lock() {
                 Ok(g) => g,
                 Err(_) => break,
             };
-            while !guard.active && !guard.shutdown && !shared.has_pending_control() {
+            while !guard.active
+                && !guard.shutdown
+                && !shared.has_pending_control()
+                && !guard.apps_refresh_requested
+                && !guard.eq_source_dirty
+            {
                 if session.is_some() {
                     drop(session.take());
                     analyzer.clear();
@@ -696,27 +1143,71 @@ fn worker_main(shared: Arc<SharedState>) {
                     Err(_) => return,
                 };
             }
-            (guard.active, guard.shutdown)
+            let eq_d = std::mem::take(&mut guard.eq_source_dirty);
+            let apps_r = std::mem::take(&mut guard.apps_refresh_requested);
+            (guard.active, guard.shutdown, eq_d, apps_r)
         };
 
         if shutdown {
             break;
         }
 
+        let target_exe = shared
+            .volume_target_exe
+            .lock()
+            .map(|s| s.clone())
+            .unwrap_or_else(|_| "spotify.exe".to_string());
+        let eq_source = shared
+            .eq_source
+            .lock()
+            .map(|s| s.clone())
+            .unwrap_or_else(|_| "system".to_string());
+
         if !active {
-            if let Some(ep) = open_default_endpoint_volume() {
-                apply_pending_to_endpoint(&ep, &shared);
+            if let Some(dev) = default_render_device() {
+                let entries = enumerate_audio_sessions(&dev);
+                update_available_apps_cache(&entries, &shared);
+                apply_pending_to_app_sessions(&entries, &target_exe, &shared);
             } else {
                 shared
                     .pending_volume
                     .store(NO_PENDING_VOLUME, Ordering::Release);
                 shared.pending_toggle_mute.store(false, Ordering::Release);
+                shared.store_app_volume(0.0, false, false);
             }
             continue;
         }
 
-        // Detect default output device switches (speakers <-> headphones) every ~1.5s.
-        if session.is_some() && last_device_check.elapsed() >= Duration::from_millis(1500) {
+        // Periodically refresh audio sessions (for per-app volume, app list, and EQ PID changes).
+        let need_poll = eq_dirty
+            || apps_refresh
+            || shared.has_pending_control()
+            || last_session_poll.elapsed() >= Duration::from_millis(220);
+
+        let mut desired_target = session
+            .as_ref()
+            .map(|s| s.target.clone())
+            .unwrap_or(EqCaptureTarget::SystemLoopback);
+
+        if need_poll {
+            last_session_poll = Instant::now();
+            if let Some(dev) = default_render_device() {
+                let entries = enumerate_audio_sessions(&dev);
+                update_available_apps_cache(&entries, &shared);
+                apply_pending_to_app_sessions(&entries, &target_exe, &shared);
+                desired_target = resolve_eq_target(&entries, &eq_source, &target_exe);
+            } else {
+                shared.store_app_volume(0.0, false, false);
+                desired_target = EqCaptureTarget::MissingApp;
+            }
+        }
+
+        // Detect default output device switches (for system loopback) every ~1.5s.
+        if matches!(
+            session.as_ref().map(|s| &s.target),
+            Some(EqCaptureTarget::SystemLoopback)
+        ) && last_device_check.elapsed() >= Duration::from_millis(1500)
+        {
             last_device_check = Instant::now();
             if let Some(cur_dev) = default_render_device() {
                 let cur_id = device_id_string(&cur_dev);
@@ -728,26 +1219,51 @@ fn worker_main(shared: Arc<SharedState>) {
             }
         }
 
-        if session.is_none() && last_open_attempt.elapsed() >= Duration::from_millis(500) {
+        // Close current capture stream if EQ target changed.
+        if let Some(ref s) = session {
+            if eq_dirty || (need_poll && s.target != desired_target) {
+                drop(session.take());
+                analyzer.clear();
+                last_open_attempt = Instant::now() - Duration::from_secs(10);
+            }
+        }
+
+        if session.is_none()
+            && desired_target != EqCaptureTarget::MissingApp
+            && last_open_attempt.elapsed() >= Duration::from_millis(450)
+        {
             last_open_attempt = Instant::now();
-            session = CaptureSession::open();
+            session = match desired_target {
+                EqCaptureTarget::SystemLoopback => CaptureSession::open_system_loopback(),
+                EqCaptureTarget::ProcessLoopback(pid) => {
+                    if process_loopback_unsupported {
+                        CaptureSession::open_system_loopback()
+                    } else {
+                        match CaptureSession::open_process_loopback(pid) {
+                            Ok(s) => Some(s),
+                            Err(hr) => {
+                                warn!(
+                                    pid,
+                                    ?hr,
+                                    "Process loopback unavailable; falling back to system loopback"
+                                );
+                                process_loopback_unsupported = true;
+                                CaptureSession::open_system_loopback()
+                            }
+                        }
+                    }
+                }
+                EqCaptureTarget::MissingApp => None,
+            };
             if let Some(ref s) = session {
                 analyzer.set_sample_rate(s.format.sample_rate);
                 analyzer.clear();
-                s.apply_pending_and_refresh(&shared);
-                last_endpoint_poll = Instant::now();
                 last_device_check = Instant::now();
             }
         }
 
         let mut device_invalidated = false;
         if let Some(ref s) = session {
-            let has_pending = shared.has_pending_control();
-            if has_pending || last_endpoint_poll.elapsed() >= Duration::from_millis(120) {
-                s.apply_pending_and_refresh(&shared);
-                last_endpoint_poll = Instant::now();
-            }
-
             if s.read_packets(&mut analyzer).is_err() {
                 device_invalidated = true;
             } else {
@@ -784,7 +1300,12 @@ fn worker_main(shared: Arc<SharedState>) {
             Duration::from_millis(250)
         };
         if let Ok(guard) = shared.wake_lock.lock() {
-            if guard.active && !guard.shutdown && !shared.has_pending_control() {
+            if guard.active
+                && !guard.shutdown
+                && !shared.has_pending_control()
+                && !guard.eq_source_dirty
+                && !guard.apps_refresh_requested
+            {
                 let _ = shared.wake_cv.wait_timeout(guard, wait_dur);
             }
         }

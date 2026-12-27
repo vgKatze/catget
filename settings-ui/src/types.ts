@@ -4,6 +4,15 @@ export type ResolvedTheme = 'dark' | 'light';
 export type WidgetSlot = 'auto_left' | 'auto_right' | 'left' | 'right';
 export type WeatherProvider = 'open_meteo' | 'met_norway' | 'wttr_in';
 export type TemperatureUnit = 'celsius' | 'fahrenheit';
+export type MediaSourceMode = 'spotify_only' | 'any' | 'custom';
+export type UpdateStatusKind =
+  | 'idle'
+  | 'checking'
+  | 'up_to_date'
+  | 'update_available'
+  | 'downloading'
+  | 'installing'
+  | 'error';
 export type SettingsTab = 'general' | 'weather' | 'music' | 'about';
 
 export interface GeneralConfig {
@@ -27,6 +36,9 @@ export interface MusicConfig {
   album_art_size: number;
   max_lyrics_width: number;
   spotify_only: boolean;
+  media_source_mode: MediaSourceMode;
+  media_app_filter: string;
+  eq_audio_source: string;
   show_lyrics_on_taskbar: boolean;
   show_background: boolean;
   show_border: boolean;
@@ -93,6 +105,28 @@ export interface LivePreviewSnapshot {
   accent_hex: string;
 }
 
+export interface MediaAppInfo {
+  aumid: string;
+  display_name: string;
+}
+
+export interface AudioAppInfo {
+  exe_name: string;
+  display_name: string;
+}
+
+export interface UpdateState {
+  status: UpdateStatusKind;
+  current_version: string;
+  latest_version: string | null;
+  release_url: string | null;
+  release_notes: string | null;
+  download_url: string | null;
+  sha256_url: string | null;
+  error: string | null;
+  checked_at: string | null;
+}
+
 export interface SettingsStatePayload {
   config: Config;
   resolved_theme: ResolvedTheme;
@@ -105,6 +139,13 @@ export interface SettingsStatePayload {
   location_error: string | null;
   city_suggestions: CitySuggestion[];
   city_search_loading: boolean;
+  available_media_apps: MediaAppInfo[];
+  available_audio_apps: AudioAppInfo[];
+  update: UpdateState;
+  weather_is_default_advanced: boolean;
+  music_is_default_advanced: boolean;
+  has_saved_weather_custom: boolean;
+  has_saved_music_custom: boolean;
   preview: LivePreviewSnapshot;
 }
 
@@ -118,11 +159,16 @@ export type SettingsIpcCommand =
   | { type: 'toggleMoveMode' }
   | { type: 'resetLayout' }
   | { type: 'resetDefaults' }
+  | { type: 'toggleAdvancedPreset'; target: 'weather' | 'music' | 'all' }
   | { type: 'toggleStartup' }
   | { type: 'openConfigFile' }
   | { type: 'openLyricsCache' }
   | { type: 'refreshWeather' }
   | { type: 'resyncSpotify' }
+  | { type: 'refreshAudioApps' }
+  | { type: 'checkForUpdates' }
+  | { type: 'installUpdate' }
+  | { type: 'openReleaseUrl' }
   | { type: 'searchCities'; query: string }
   | { type: 'clearCitySearch' }
   | {

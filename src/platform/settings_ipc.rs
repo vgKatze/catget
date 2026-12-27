@@ -1,5 +1,10 @@
-use crate::config::{Config, Language, TemperatureUnit, ThemeMode, WeatherProvider, WidgetSlot};
+use crate::config::{
+    Config, Language, MediaSourceMode, TemperatureUnit, ThemeMode, WeatherProvider, WidgetSlot,
+};
+use crate::media::audio_viz::AudioAppInfo;
+use crate::media::smtc::MediaAppInfo;
 use crate::platform::theme::ResolvedTheme;
+use crate::platform::updater::UpdateState;
 use crate::weather::types::CitySuggestion;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -42,6 +47,13 @@ pub struct SettingsStatePayload {
     pub location_error: Option<String>,
     pub city_suggestions: Vec<CitySuggestion>,
     pub city_search_loading: bool,
+    pub available_media_apps: Vec<MediaAppInfo>,
+    pub available_audio_apps: Vec<AudioAppInfo>,
+    pub update: UpdateState,
+    pub weather_is_default_advanced: bool,
+    pub music_is_default_advanced: bool,
+    pub has_saved_weather_custom: bool,
+    pub has_saved_music_custom: bool,
     pub preview: LivePreviewSnapshot,
 }
 
@@ -65,11 +77,18 @@ pub enum SettingsIpcCommand {
     ToggleMoveMode,
     ResetLayout,
     ResetDefaults,
+    ToggleAdvancedPreset {
+        target: String,
+    },
     ToggleStartup,
     OpenConfigFile,
     OpenLyricsCache,
     RefreshWeather,
     ResyncSpotify,
+    RefreshAudioApps,
+    CheckForUpdates,
+    InstallUpdate,
+    OpenReleaseUrl,
     SearchCities {
         query: String,
     },
@@ -102,6 +121,8 @@ pub struct PatchOutcome {
     pub weather_visual_changed: bool,
     pub inspector_changed: bool,
     pub music_changed: bool,
+    pub media_source_changed: bool,
+    pub eq_source_changed: bool,
     pub lyrics_changed: bool,
 }
 
@@ -114,6 +135,8 @@ impl PatchOutcome {
             || self.weather_visual_changed
             || self.inspector_changed
             || self.music_changed
+            || self.media_source_changed
+            || self.eq_source_changed
             || self.lyrics_changed
     }
 }
@@ -308,6 +331,37 @@ pub fn apply_config_patch(cfg: &mut Config, patch: &Value) -> PatchOutcome {
             out.lyrics_changed = true;
             out.music_changed = true;
         }
+        if let Some(v) = m.get("media_source_mode") {
+            if let Ok(mode) = serde_json::from_value::<MediaSourceMode>(v.clone()) {
+                if cfg.music.media_source_mode != mode {
+                    cfg.music.media_source_mode = mode;
+                    cfg.music.spotify_only = matches!(mode, MediaSourceMode::SpotifyOnly);
+                    out.media_source_changed = true;
+                    out.music_changed = true;
+                }
+            }
+        }
+        if let Some(s) = m.get("media_app_filter").and_then(|v| v.as_str()) {
+            let trimmed = s.trim().to_string();
+            if cfg.music.media_app_filter != trimmed {
+                cfg.music.media_app_filter = trimmed;
+                out.media_source_changed = true;
+                out.music_changed = true;
+            }
+        }
+        if let Some(s) = m.get("eq_audio_source").and_then(|v| v.as_str()) {
+            let trimmed = s.trim().to_string();
+            let next = if trimmed.is_empty() {
+                "system".to_string()
+            } else {
+                trimmed
+            };
+            if cfg.music.eq_audio_source != next {
+                cfg.music.eq_audio_source = next;
+                out.eq_source_changed = true;
+                out.music_changed = true;
+            }
+        }
     }
 
     cfg.validate();
@@ -376,7 +430,7 @@ mod tests {
 
         assert_eq!(cfg.general.language, Language::Tr);
         assert_eq!(cfg.general.theme, ThemeMode::Dark);
-        assert!((cfg.general.opacity - 0.45).abs() < 1e-4);
+        assert!((cfg.general.opacity - 0.1).abs() < 1e-4);
         assert_eq!(cfg.weather.provider, WeatherProvider::MetNorway);
         assert_eq!(cfg.weather.units, TemperatureUnit::Fahrenheit);
         assert_eq!(cfg.weather.max_width, 280);

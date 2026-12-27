@@ -703,11 +703,23 @@ pub fn render_music_flyout_opt(
     let secondary_brush = surface.cache.borrow_mut().solid(ctx, palette.text_secondary)?;
     let muted_brush = surface.cache.borrow_mut().solid(ctx, palette.text_muted)?;
 
+    let app_name = if state.media.source_app_name.is_empty() {
+        "Spotify"
+    } else {
+        state.media.source_app_name.as_str()
+    };
+    let status_owned;
     let (title_s, artist_s, album_s, status_s) = if state.media.active {
         let status_label = match state.media.status {
-            PlaybackStatus::Playing => i18n::music_playing(lang),
-            PlaybackStatus::Paused => i18n::music_paused(lang),
-            _ => "Spotify",
+            PlaybackStatus::Playing => {
+                status_owned = i18n::music_playing_app(lang, app_name);
+                status_owned.as_str()
+            }
+            PlaybackStatus::Paused => {
+                status_owned = i18n::music_paused_app(lang, app_name);
+                status_owned.as_str()
+            }
+            _ => app_name,
         };
         (
             if state.media.title.is_empty() {
@@ -871,16 +883,22 @@ pub fn render_music_flyout_opt(
             }
             let thumb_brush = surface.cache.borrow_mut().dynamic_solid(
                 ctx,
-                D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.98 * bar_a },
+                D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.99 * bar_a },
             )?;
-            ctx.FillEllipse(
-                &D2D1_ELLIPSE {
-                    point: D2D_POINT_2F { x: thumb_x, y: bar_cy },
-                    radiusX: thumb_r,
-                    radiusY: thumb_r,
-                },
-                &thumb_brush,
-            );
+            let thumb_ellipse = D2D1_ELLIPSE {
+                point: D2D_POINT_2F { x: thumb_x, y: bar_cy },
+                radiusX: thumb_r,
+                radiusY: thumb_r,
+            };
+            ctx.FillEllipse(&thumb_ellipse, &thumb_brush);
+            if !is_dark {
+                if let Ok(ring_b) = surface.cache.borrow_mut().dynamic_solid(
+                    ctx,
+                    D2D1_COLOR_F { a: music_palette.accent.a * 0.85 * bar_a, ..music_palette.accent },
+                ) {
+                    ctx.DrawEllipse(&thumb_ellipse, &ring_b, 1.5, None);
+                }
+            }
         }
     }
 
@@ -922,7 +940,11 @@ pub fn render_music_flyout_opt(
             }
             let tip_bg = surface.cache.borrow_mut().dynamic_solid(
                 ctx,
-                D2D1_COLOR_F { r: 0.08, g: 0.10, b: 0.14, a: 0.88 * bar_a },
+                if is_dark {
+                    D2D1_COLOR_F { r: 0.08, g: 0.10, b: 0.14, a: 0.88 * bar_a }
+                } else {
+                    D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.96 * bar_a }
+                },
             )?;
             unsafe { ctx.FillRoundedRectangle(&tip_rr, &tip_bg) };
             let tip_border = surface.cache.borrow_mut().dynamic_solid(
@@ -932,7 +954,11 @@ pub fn render_music_flyout_opt(
             unsafe { ctx.DrawRoundedRectangle(&tip_rr, &tip_border, 1.0, None) };
             let tip_text = surface.cache.borrow_mut().dynamic_solid(
                 ctx,
-                D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.98 * bar_a },
+                if is_dark {
+                    D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.98 * bar_a }
+                } else {
+                    D2D1_COLOR_F { r: 0.08, g: 0.10, b: 0.14, a: 0.96 * bar_a }
+                },
             )?;
             gfx.draw_cached_text(ctx, &tip_label, 10.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, Some(DWRITE_TEXT_ALIGNMENT_CENTER), tip_rect, &tip_text);
             unsafe {
@@ -1151,7 +1177,7 @@ pub fn render_music_flyout_opt(
         card_rect,
         16.0,
         Some(palette.card_bg),
-        None,
+        (!is_dark).then_some(palette.card_border),
         true,
         0.0,
         None,
@@ -1492,7 +1518,13 @@ pub fn render_music_flyout_opt(
         full_panel_rect,
         FLYOUT_CORNER_RADIUS,
         None,
-        state.media.active.then_some(music_palette.border_tint),
+        if state.media.active {
+            Some(music_palette.border_tint)
+        } else if !is_dark {
+            Some(palette.flyout_border)
+        } else {
+            None
+        },
         true,
         0.0,
         None,
@@ -2008,16 +2040,30 @@ fn render_audio_wing(
     }
 
     // Tiny percentage readout inside top of volume capsule
-    let pct_text = if audio_viz.muted {
+    let pct_text = if !audio_viz.volume_available {
+        "--".to_string()
+    } else if audio_viz.muted {
         "0%".to_string()
     } else {
         format!("{}%", (audio_viz.volume.clamp(0.0, 1.0) * 100.0).round() as u32)
     };
-    let pct_col = D2D1_COLOR_F {
-        r: palette.text_primary.r,
-        g: palette.text_primary.g,
-        b: palette.text_primary.b,
-        a: if audio_viz.muted { 0.45 } else { 0.85 },
+    let label_covered = audio_viz.volume_available && !audio_viz.muted && vol_frac >= 0.86;
+    let pct_col = if label_covered {
+        D2D1_COLOR_F {
+            a: 0.96,
+            ..music_palette.accent_fg
+        }
+    } else {
+        D2D1_COLOR_F {
+            r: palette.text_primary.r,
+            g: palette.text_primary.g,
+            b: palette.text_primary.b,
+            a: if !audio_viz.volume_available || audio_viz.muted {
+                0.45
+            } else {
+                0.85
+            },
+        }
     };
     if let Ok(pb) = cache.borrow_mut().dynamic_solid(ctx, pct_col) {
         gfx.draw_cached_text(

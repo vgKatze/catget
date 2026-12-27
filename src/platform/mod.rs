@@ -8,5 +8,6 @@ pub mod startup;
 pub mod taskbar;
 pub mod theme;
 pub mod tray;
+pub mod updater;
 pub mod vsync;
 pub mod window;

@@ -1,4 +1,8 @@
-use crate::media::timeline::{is_spotify_aumid, PlaybackStatus, TimelineState};
+use crate::config::MediaSourceMode;
+use crate::media::timeline::{
+    friendly_app_name_from_aumid, matches_media_source, PlaybackStatus, TimelineState,
+};
+use serde::Serialize;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -18,6 +22,12 @@ use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITH
 const MAX_THUMBNAIL_BYTES: u64 = 5 * 1024 * 1024; // 5 MB safety limit
 const THUMB_RETRY_DELAYS_MS: [u64; 3] = [250, 600, 1300];
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct MediaAppInfo {
+    pub aumid: String,
+    pub display_name: String,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct MediaTrackState {
     pub active: bool,
@@ -29,6 +39,9 @@ pub struct MediaTrackState {
     pub thumbnail_key: String,
     pub thumbnail_hash: u64,
     pub thumbnail_bytes: Option<Vec<u8>>,
+    pub source_aumid: String,
+    pub source_app_name: String,
+    pub available_apps: Vec<MediaAppInfo>,
 }
 
 struct ThumbTracker {
@@ -75,10 +88,14 @@ fn fnv1a_hash(bytes: &[u8]) -> u64 {
     hash
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub enum MediaCommand {
     Refresh,
+    UpdateSource {
+        mode: MediaSourceMode,
+        custom_filter: String,
+    },
     TogglePlayPause,
     Next,
     Previous,
@@ -94,6 +111,13 @@ pub struct MediaServiceHandle {
 impl MediaServiceHandle {
     pub fn request_refresh(&self) {
         let _ = self.tx.send(MediaCommand::Refresh);
+    }
+
+    pub fn update_source(&self, mode: MediaSourceMode, custom_filter: String) {
+        let _ = self.tx.send(MediaCommand::UpdateSource {
+            mode,
+            custom_filter,
+        });
     }
 
     #[allow(dead_code)]
@@ -149,17 +173,21 @@ impl BoundSession {
 }
 
 pub fn spawn_smtc_watcher(
+    initial_mode: MediaSourceMode,
+    initial_filter: String,
     on_update: Box<dyn Fn(MediaTrackState) + Send + 'static>,
 ) -> (MediaServiceHandle, thread::JoinHandle<()>) {
     let (cmd_tx, cmd_rx) = mpsc::channel();
     let handle = thread::Builder::new()
-        .name("smtc-spotify-watcher".to_string())
-        .spawn(move || smtc_thread_main(cmd_rx, on_update))
+        .name("smtc-media-watcher".to_string())
+        .spawn(move || smtc_thread_main(initial_mode, initial_filter, cmd_rx, on_update))
         .expect("failed to spawn SMTC watcher thread");
     (MediaServiceHandle { tx: cmd_tx }, handle)
 }
 
 fn smtc_thread_main(
+    mut source_mode: MediaSourceMode,
+    mut custom_filter: String,
     cmd_rx: Receiver<MediaCommand>,
     on_update: Box<dyn Fn(MediaTrackState) + Send + 'static>,
 ) {
@@ -207,9 +235,11 @@ fn smtc_thread_main(
     let mut thumb_tracker = ThumbTracker::new();
 
     // Initial bind + read
-    rebind_spotify_session(&manager, &ev_tx, &mut bound);
+    let mut available_apps =
+        rebind_matching_session(&manager, &ev_tx, &mut bound, source_mode, &custom_filter);
     emit_if_changed(
         bound.as_ref(),
+        &available_apps,
         &mut thumb_tracker,
         &mut last_state,
         &on_update,
@@ -241,6 +271,8 @@ fn smtc_thread_main(
             handle_internal_event(
                 ev,
                 bound.as_ref(),
+                &mut source_mode,
+                &mut custom_filter,
                 &mut need_rebind,
                 &mut need_read,
                 &mut shutdown,
@@ -254,6 +286,8 @@ fn smtc_thread_main(
                 handle_internal_event(
                     next,
                     bound.as_ref(),
+                    &mut source_mode,
+                    &mut custom_filter,
                     &mut need_rebind,
                     &mut need_read,
                     &mut shutdown,
@@ -269,13 +303,15 @@ fn smtc_thread_main(
         }
 
         if need_rebind {
-            rebind_spotify_session(&manager, &ev_tx, &mut bound);
+            available_apps =
+                rebind_matching_session(&manager, &ev_tx, &mut bound, source_mode, &custom_filter);
             need_read = true;
         }
 
         if need_read {
             emit_if_changed(
                 bound.as_ref(),
+                &available_apps,
                 &mut thumb_tracker,
                 &mut last_state,
                 &on_update,
@@ -300,6 +336,8 @@ fn smtc_thread_main(
 fn handle_internal_event(
     ev: InternalEvent,
     bound: Option<&BoundSession>,
+    source_mode: &mut MediaSourceMode,
+    custom_filter: &mut String,
     need_rebind: &mut bool,
     need_read: &mut bool,
     shutdown: &mut bool,
@@ -314,6 +352,15 @@ fn handle_internal_event(
         }
         InternalEvent::Command(cmd) => match cmd {
             MediaCommand::Refresh => {
+                *need_rebind = true;
+                *need_read = true;
+            }
+            MediaCommand::UpdateSource {
+                mode,
+                custom_filter: next_filter,
+            } => {
+                *source_mode = mode;
+                *custom_filter = next_filter;
                 *need_rebind = true;
                 *need_read = true;
             }
@@ -359,11 +406,19 @@ fn request_session_manager() -> windows::core::Result<GlobalSystemMediaTransport
     op.get()
 }
 
-fn find_spotify_session(
+fn find_matching_session(
     manager: &GlobalSystemMediaTransportControlsSessionManager,
-) -> Option<(String, GlobalSystemMediaTransportControlsSession)> {
-    let sessions = manager.GetSessions().ok()?;
-    let count = sessions.Size().ok()?;
+    mode: MediaSourceMode,
+    custom_filter: &str,
+) -> (Option<(String, GlobalSystemMediaTransportControlsSession)>, Vec<MediaAppInfo>) {
+    let mut apps: Vec<MediaAppInfo> = Vec::new();
+    let mut best_playing: Option<(String, GlobalSystemMediaTransportControlsSession)> = None;
+    let mut best_fallback: Option<(String, GlobalSystemMediaTransportControlsSession)> = None;
+
+    let Ok(sessions) = manager.GetSessions() else {
+        return (None, apps);
+    };
+    let count = sessions.Size().unwrap_or(0);
     for i in 0..count {
         let Ok(session) = sessions.GetAt(i) else {
             continue;
@@ -372,29 +427,43 @@ fn find_spotify_session(
             continue;
         };
         let aumid = aumid_h.to_string_lossy();
-        if is_spotify_aumid(&aumid) {
-            return Some((aumid, session));
+        if !aumid.trim().is_empty() && !apps.iter().any(|a| a.aumid.eq_ignore_ascii_case(&aumid)) {
+            apps.push(MediaAppInfo {
+                display_name: friendly_app_name_from_aumid(&aumid),
+                aumid: aumid.clone(),
+            });
+        }
+        if matches_media_source(&aumid, mode, custom_filter) {
+            let status = read_playback_status(&session);
+            if status == PlaybackStatus::Playing && best_playing.is_none() {
+                best_playing = Some((aumid, session));
+            } else if best_fallback.is_none() {
+                best_fallback = Some((aumid, session));
+            }
         }
     }
-    None
+    apps.sort_by(|a, b| a.display_name.to_ascii_lowercase().cmp(&b.display_name.to_ascii_lowercase()));
+    (best_playing.or(best_fallback), apps)
 }
 
-fn rebind_spotify_session(
+fn rebind_matching_session(
     manager: &GlobalSystemMediaTransportControlsSessionManager,
     ev_tx: &Sender<InternalEvent>,
     bound: &mut Option<BoundSession>,
-) {
-    let found = find_spotify_session(manager);
+    mode: MediaSourceMode,
+    custom_filter: &str,
+) -> Vec<MediaAppInfo> {
+    let (found, apps) = find_matching_session(manager, mode, custom_filter);
     match (&*bound, found) {
         (Some(existing), Some((new_aumid, _))) if existing.aumid.eq_ignore_ascii_case(&new_aumid) => {
-            // Keep existing session binding if the AUMID matches and properties are still readable.
             if existing.session.GetPlaybackInfo().is_ok() {
-                return;
+                return apps;
             }
             if let Some(old) = bound.take() {
                 old.unbind();
             }
-            if let Some((aumid, session)) = find_spotify_session(manager) {
+            let (refound, _) = find_matching_session(manager, mode, custom_filter);
+            if let Some((aumid, session)) = refound {
                 *bound = Some(bind_session(aumid, session, ev_tx));
             }
         }
@@ -402,17 +471,18 @@ fn rebind_spotify_session(
             if let Some(old) = bound.take() {
                 old.unbind();
             }
-            info!(aumid = %aumid, "Bound strictly-Spotify SMTC session");
+            info!(aumid = %aumid, ?mode, "Bound matching SMTC session");
             *bound = Some(bind_session(aumid, session, ev_tx));
         }
         (Some(_), None) => {
             if let Some(old) = bound.take() {
-                info!(aumid = %old.aumid, "Spotify SMTC session closed");
+                info!(aumid = %old.aumid, "SMTC session closed or no longer matches filter");
                 old.unbind();
             }
         }
         (None, None) => {}
     }
+    apps
 }
 
 fn bind_session(
@@ -461,6 +531,7 @@ fn bind_session(
 
 fn emit_if_changed(
     bound: Option<&BoundSession>,
+    available_apps: &[MediaAppInfo],
     thumbs: &mut ThumbTracker,
     last_state: &mut MediaTrackState,
     on_update: &dyn Fn(MediaTrackState),
@@ -468,9 +539,12 @@ fn emit_if_changed(
     is_retry: bool,
 ) {
     let Some(b) = bound else {
-        if force_emit || last_state.active {
+        if force_emit || last_state.active || last_state.available_apps != available_apps {
             thumbs.clear();
-            let idle = MediaTrackState::default();
+            let idle = MediaTrackState {
+                available_apps: available_apps.to_vec(),
+                ..MediaTrackState::default()
+            };
             *last_state = idle.clone();
             on_update(idle);
         }
@@ -570,6 +644,8 @@ fn emit_if_changed(
         }
     }
 
+    let source_aumid = b.aumid.clone();
+    let source_app_name = friendly_app_name_from_aumid(&source_aumid);
     let next_state = MediaTrackState {
         active,
         title,
@@ -580,6 +656,9 @@ fn emit_if_changed(
         thumbnail_key: thumb_key,
         thumbnail_hash: thumbs.cached_hash,
         thumbnail_bytes: thumbs.cached_bytes.clone(),
+        source_aumid,
+        source_app_name,
+        available_apps: available_apps.to_vec(),
     };
 
     let meaningful_change = force_emit
@@ -588,6 +667,8 @@ fn emit_if_changed(
         || next_state.artist != last_state.artist
         || next_state.album != last_state.album
         || next_state.status != last_state.status
+        || next_state.source_aumid != last_state.source_aumid
+        || next_state.available_apps != last_state.available_apps
         || next_state.thumbnail_key != last_state.thumbnail_key
         || next_state.thumbnail_hash != last_state.thumbnail_hash
         || next_state.timeline.position_ms != last_state.timeline.position_ms
@@ -598,6 +679,7 @@ fn emit_if_changed(
     if meaningful_change {
         info!(
             active = next_state.active,
+            app = %next_state.source_app_name,
             title = %next_state.title,
             artist = %next_state.artist,
             status = ?next_state.status,
@@ -605,7 +687,7 @@ fn emit_if_changed(
             end_ms = next_state.timeline.end_ms,
             has_thumb = next_state.thumbnail_bytes.is_some(),
             thumb_hash = format_args!("{:016x}", next_state.thumbnail_hash),
-            "Spotify SMTC state updated"
+            "SMTC media state updated"
         );
         *last_state = next_state.clone();
         on_update(next_state);

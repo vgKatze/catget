@@ -94,6 +94,75 @@ impl Default for GeneralConfig {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum MediaSourceMode {
+    #[default]
+    SpotifyOnly,
+    Any,
+    Custom,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WeatherAdvancedPreset {
+    pub refresh_minutes: u32,
+    pub offset_x: i32,
+    pub offset_y: i32,
+    pub max_width: u32,
+    pub height: u32,
+    pub scale: f32,
+    pub padding: u32,
+    pub font_size: f32,
+}
+
+impl Default for WeatherAdvancedPreset {
+    fn default() -> Self {
+        Self {
+            refresh_minutes: 15,
+            offset_x: 0,
+            offset_y: 0,
+            max_width: 110,
+            height: 0,
+            scale: 1.0,
+            padding: 10,
+            font_size: 12.5,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct MusicAdvancedPreset {
+    pub lyric_offset_ms: i64,
+    pub album_art_size: u32,
+    pub max_lyrics_width: u32,
+    pub offset_x: i32,
+    pub offset_y: i32,
+    pub max_width: u32,
+    pub height: u32,
+    pub scale: f32,
+    pub padding: u32,
+    pub font_size: f32,
+}
+
+impl Default for MusicAdvancedPreset {
+    fn default() -> Self {
+        Self {
+            lyric_offset_ms: 0,
+            album_art_size: 26,
+            max_lyrics_width: 0,
+            offset_x: 0,
+            offset_y: 0,
+            max_width: 260,
+            height: 0,
+            scale: 1.0,
+            padding: 9,
+            font_size: 11.5,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MusicConfig {
@@ -109,6 +178,9 @@ pub struct MusicConfig {
     pub album_art_size: u32,
     pub max_lyrics_width: u32,
     pub spotify_only: bool,
+    pub media_source_mode: MediaSourceMode,
+    pub media_app_filter: String,
+    pub eq_audio_source: String,
     pub show_lyrics_on_taskbar: bool,
     pub show_background: bool,
     pub show_border: bool,
@@ -119,7 +191,7 @@ impl Default for MusicConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            slot: WidgetSlot::AutoRight,
+            slot: WidgetSlot::AutoLeft,
             offset_x: 0,
             offset_y: 0,
             max_width: 260,
@@ -130,6 +202,9 @@ impl Default for MusicConfig {
             album_art_size: 26,
             max_lyrics_width: 0,
             spotify_only: true,
+            media_source_mode: MediaSourceMode::SpotifyOnly,
+            media_app_filter: String::new(),
+            eq_audio_source: "system".to_string(),
             show_lyrics_on_taskbar: true,
             show_background: true,
             show_border: true,
@@ -194,9 +269,133 @@ pub struct Config {
     pub general: GeneralConfig,
     pub music: MusicConfig,
     pub weather: WeatherConfig,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_weather_custom: Option<WeatherAdvancedPreset>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub saved_music_custom: Option<MusicAdvancedPreset>,
 }
 
 impl Config {
+    pub fn weather_advanced_snapshot(&self) -> WeatherAdvancedPreset {
+        WeatherAdvancedPreset {
+            refresh_minutes: self.weather.refresh_minutes,
+            offset_x: self.weather.offset_x,
+            offset_y: self.weather.offset_y,
+            max_width: self.weather.max_width,
+            height: self.weather.height,
+            scale: self.weather.scale,
+            padding: self.weather.padding,
+            font_size: self.weather.font_size,
+        }
+    }
+
+    pub fn apply_weather_advanced(&mut self, p: &WeatherAdvancedPreset) {
+        self.weather.refresh_minutes = p.refresh_minutes;
+        self.weather.offset_x = p.offset_x;
+        self.weather.offset_y = p.offset_y;
+        self.weather.max_width = p.max_width;
+        self.weather.height = p.height;
+        self.weather.scale = p.scale;
+        self.weather.padding = p.padding;
+        self.weather.font_size = p.font_size;
+    }
+
+    pub fn music_advanced_snapshot(&self) -> MusicAdvancedPreset {
+        MusicAdvancedPreset {
+            lyric_offset_ms: self.music.lyric_offset_ms,
+            album_art_size: self.music.album_art_size,
+            max_lyrics_width: self.music.max_lyrics_width,
+            offset_x: self.music.offset_x,
+            offset_y: self.music.offset_y,
+            max_width: self.music.max_width,
+            height: self.music.height,
+            scale: self.music.scale,
+            padding: self.music.padding,
+            font_size: self.music.font_size,
+        }
+    }
+
+    pub fn apply_music_advanced(&mut self, p: &MusicAdvancedPreset) {
+        self.music.lyric_offset_ms = p.lyric_offset_ms;
+        self.music.album_art_size = p.album_art_size;
+        self.music.max_lyrics_width = p.max_lyrics_width;
+        self.music.offset_x = p.offset_x;
+        self.music.offset_y = p.offset_y;
+        self.music.max_width = p.max_width;
+        self.music.height = p.height;
+        self.music.scale = p.scale;
+        self.music.padding = p.padding;
+        self.music.font_size = p.font_size;
+    }
+
+    pub fn is_weather_advanced_default(&self) -> bool {
+        let cur = self.weather_advanced_snapshot();
+        let def = WeatherAdvancedPreset::default();
+        cur.refresh_minutes == def.refresh_minutes
+            && cur.offset_x == def.offset_x
+            && cur.offset_y == def.offset_y
+            && cur.max_width == def.max_width
+            && cur.height == def.height
+            && (cur.scale - def.scale).abs() < 1e-3
+            && cur.padding == def.padding
+            && (cur.font_size - def.font_size).abs() < 1e-3
+    }
+
+    pub fn is_music_advanced_default(&self) -> bool {
+        let cur = self.music_advanced_snapshot();
+        let def = MusicAdvancedPreset::default();
+        cur.lyric_offset_ms == def.lyric_offset_ms
+            && cur.album_art_size == def.album_art_size
+            && cur.max_lyrics_width == def.max_lyrics_width
+            && cur.offset_x == def.offset_x
+            && cur.offset_y == def.offset_y
+            && cur.max_width == def.max_width
+            && cur.height == def.height
+            && (cur.scale - def.scale).abs() < 1e-3
+            && cur.padding == def.padding
+            && (cur.font_size - def.font_size).abs() < 1e-3
+    }
+
+    pub fn toggle_weather_advanced_preset(&mut self) {
+        if !self.is_weather_advanced_default() {
+            self.saved_weather_custom = Some(self.weather_advanced_snapshot());
+            self.apply_weather_advanced(&WeatherAdvancedPreset::default());
+        } else if let Some(saved) = self.saved_weather_custom.clone() {
+            self.apply_weather_advanced(&saved);
+        }
+    }
+
+    pub fn toggle_music_advanced_preset(&mut self) {
+        if !self.is_music_advanced_default() {
+            self.saved_music_custom = Some(self.music_advanced_snapshot());
+            self.apply_music_advanced(&MusicAdvancedPreset::default());
+        } else if let Some(saved) = self.saved_music_custom.clone() {
+            self.apply_music_advanced(&saved);
+        }
+    }
+
+    pub fn toggle_all_advanced_presets(&mut self) {
+        let weather_default = self.is_weather_advanced_default();
+        let music_default = self.is_music_advanced_default();
+        if !weather_default || !music_default {
+            if !weather_default {
+                self.saved_weather_custom = Some(self.weather_advanced_snapshot());
+                self.apply_weather_advanced(&WeatherAdvancedPreset::default());
+            }
+            if !music_default {
+                self.saved_music_custom = Some(self.music_advanced_snapshot());
+                self.apply_music_advanced(&MusicAdvancedPreset::default());
+            }
+        } else {
+            if let Some(saved) = self.saved_weather_custom.clone() {
+                self.apply_weather_advanced(&saved);
+            }
+            if let Some(saved) = self.saved_music_custom.clone() {
+                self.apply_music_advanced(&saved);
+            }
+        }
+    }
+
     pub fn config_path() -> Result<PathBuf> {
         let proj = ProjectDirs::from("", "", "taskbar-widgets")
             .context("Could not resolve %APPDATA% directory for taskbar-widgets")?;
@@ -246,7 +445,7 @@ impl Config {
     }
 
     pub fn validate(&mut self) {
-        self.general.opacity = self.general.opacity.clamp(0.45, 1.0);
+        self.general.opacity = self.general.opacity.clamp(0.0, 1.0);
 
         self.music.offset_x = self.music.offset_x.clamp(-1600, 1600);
         self.music.offset_y = self.music.offset_y.clamp(-24, 24);
@@ -262,6 +461,14 @@ impl Config {
             self.music.max_lyrics_width = self.music.max_lyrics_width.clamp(80, 560);
         }
         self.music.lyric_offset_ms = self.music.lyric_offset_ms.clamp(-2000, 2000);
+        self.music.spotify_only = matches!(self.music.media_source_mode, MediaSourceMode::SpotifyOnly);
+        self.music.media_app_filter = self.music.media_app_filter.trim().to_string();
+        let eq_src = self.music.eq_audio_source.trim().to_string();
+        self.music.eq_audio_source = if eq_src.is_empty() {
+            "system".to_string()
+        } else {
+            eq_src
+        };
 
         self.weather.offset_x = self.weather.offset_x.clamp(-1600, 1600);
         self.weather.offset_y = self.weather.offset_y.clamp(-24, 24);
@@ -300,8 +507,10 @@ mod tests {
         assert!(!parsed.general.start_with_windows);
 
         assert!(parsed.music.enabled);
-        assert_eq!(parsed.music.slot, WidgetSlot::AutoRight);
+        assert_eq!(parsed.music.slot, WidgetSlot::AutoLeft);
         assert!(parsed.music.spotify_only);
+        assert_eq!(parsed.music.media_source_mode, MediaSourceMode::SpotifyOnly);
+        assert_eq!(parsed.music.eq_audio_source, "system");
         assert!(parsed.music.show_lyrics_on_taskbar);
         assert_eq!(parsed.music.max_width, 260);
 
@@ -373,7 +582,7 @@ opacity = 0.1
         assert_eq!(cfg.music.album_art_size, 26);
 
         cfg.validate();
-        assert!((cfg.general.opacity - 0.45).abs() < 1e-4);
+        assert!((cfg.general.opacity - 0.1).abs() < 1e-4);
         assert_eq!(cfg.music.offset_x, 1600);
         assert_eq!(cfg.music.height, 24);
         assert!((cfg.music.scale - 1.50).abs() < 1e-4);
@@ -447,5 +656,51 @@ opacity = 0.1
         assert_eq!(leg.weather.provider, WeatherProvider::OpenMeteo);
         assert!(!leg.weather.auto_location);
         assert!(!leg.weather.location_consent_granted);
+    }
+
+    #[test]
+    fn media_source_eq_source_and_advanced_preset_toggles_work() {
+        let mut cfg = Config::default();
+        assert!(cfg.is_weather_advanced_default());
+        assert!(cfg.is_music_advanced_default());
+
+        cfg.music.media_source_mode = MediaSourceMode::Custom;
+        cfg.music.media_app_filter = " spotube, youtube music ".to_string();
+        cfg.music.eq_audio_source = "app:chrome.exe".to_string();
+        cfg.validate();
+        assert!(!cfg.music.spotify_only);
+        assert_eq!(cfg.music.media_app_filter, "spotube, youtube music");
+        assert_eq!(cfg.music.eq_audio_source, "app:chrome.exe");
+
+        // Customize advanced fields
+        cfg.weather.offset_x = 42;
+        cfg.weather.max_width = 180;
+        cfg.music.lyric_offset_ms = 250;
+        cfg.music.scale = 1.25;
+        assert!(!cfg.is_weather_advanced_default());
+        assert!(!cfg.is_music_advanced_default());
+
+        // Toggle weather normal -> saves custom, resets to default
+        cfg.toggle_weather_advanced_preset();
+        assert!(cfg.is_weather_advanced_default());
+        assert_eq!(cfg.weather.offset_x, 0);
+        assert_eq!(cfg.saved_weather_custom.as_ref().unwrap().offset_x, 42);
+
+        // Toggle weather again -> restores custom
+        cfg.toggle_weather_advanced_preset();
+        assert!(!cfg.is_weather_advanced_default());
+        assert_eq!(cfg.weather.offset_x, 42);
+        assert_eq!(cfg.weather.max_width, 180);
+
+        // Toggle all -> resets both, saves both
+        cfg.toggle_all_advanced_presets();
+        assert!(cfg.is_weather_advanced_default());
+        assert!(cfg.is_music_advanced_default());
+
+        // Toggle all again -> restores both
+        cfg.toggle_all_advanced_presets();
+        assert_eq!(cfg.weather.offset_x, 42);
+        assert_eq!(cfg.music.lyric_offset_ms, 250);
+        assert!((cfg.music.scale - 1.25).abs() < 1e-4);
     }
 }

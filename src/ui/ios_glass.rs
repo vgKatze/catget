@@ -90,7 +90,7 @@ pub fn draw_liquid_glass_rect_cached(
         let top_a = if is_dark {
             0.12 + 0.05 * h_t
         } else {
-            0.42 + 0.12 * h_t
+            0.22 + 0.06 * h_t
         };
         let (mid_ratio, bot_ratio) = if is_dark {
             (0.16, 0.30)
@@ -171,7 +171,7 @@ pub fn draw_liquid_glass_rect_cached(
             let lip_a = if is_dark {
                 0.18 + 0.10 * h_t
             } else {
-                0.52 + 0.14 * h_t
+                0.34 + 0.08 * h_t
             };
             let lp0 = D2D_POINT_2F { x: lip_x0, y: lip_y };
             let lp1 = D2D_POINT_2F { x: lip_x1, y: lip_y };
@@ -216,18 +216,30 @@ pub fn draw_liquid_glass_rect_cached(
             radiusX: (radius - 0.5).max(1.0),
             radiusY: (radius - 0.5).max(1.0),
         };
-        let (tr, tg, tb) = match border_tint {
-            Some(tint) => (
-                (tint.r * 0.45 + 0.55).clamp(0.0, 1.0),
-                (tint.g * 0.45 + 0.55).clamp(0.0, 1.0),
-                (tint.b * 0.45 + 0.55).clamp(0.0, 1.0),
-            ),
-            None => (1.0, 1.0, 1.0),
+        let (tr, tg, tb) = if is_dark {
+            match border_tint {
+                Some(tint) => (
+                    (tint.r * 0.45 + 0.55).clamp(0.0, 1.0),
+                    (tint.g * 0.45 + 0.55).clamp(0.0, 1.0),
+                    (tint.b * 0.45 + 0.55).clamp(0.0, 1.0),
+                ),
+                None => (1.0, 1.0, 1.0),
+            }
+        } else {
+            // Light mode: crisp dark-slate hairline rim instead of washed-out white-on-white.
+            match border_tint {
+                Some(tint) => (
+                    (tint.r * 0.65 + 0.08 * 0.35).clamp(0.0, 1.0),
+                    (tint.g * 0.65 + 0.12 * 0.35).clamp(0.0, 1.0),
+                    (tint.b * 0.65 + 0.22 * 0.35).clamp(0.0, 1.0),
+                ),
+                None => (0.08, 0.12, 0.22),
+            }
         };
         let top_rim = (if is_dark {
             0.34 + 0.14 * h_t
         } else {
-            0.70 + 0.16 * h_t
+            0.22 + 0.10 * h_t
         })
         .min(1.0);
         let rim_stops = [
@@ -428,8 +440,8 @@ pub fn draw_coupled_glass_pill(
 
     // 2. Top-down inner glass sheen (normalized stop alphas -> 1 cached brush)
     if base_fill.is_some() {
-        let top_a = if is_dark { 0.12 + 0.06 * h_t } else { 0.42 + 0.12 * h_t };
-        let (mid_ratio, bot_ratio) = if is_dark { (0.16, 0.32) } else { (0.22, 0.18) };
+        let top_a = if is_dark { 0.12 + 0.06 * h_t } else { 0.22 + 0.06 * h_t };
+        let (mid_ratio, bot_ratio) = if is_dark { (0.16, 0.32) } else { (0.18, 0.12) };
         let sheen_stops = [
             D2D1_GRADIENT_STOP {
                 position: 0.0,
@@ -500,15 +512,26 @@ pub fn draw_coupled_glass_pill(
         let b_rr = (r_right - 0.5).max(1.0);
         let b_path_opt = cache.borrow_mut().asymmetric_pill_geo(ctx, b_rect, b_rl, b_rr).ok();
         if let Some(b_path) = b_path_opt {
-            let (tr, tg, tb) = match border_tint {
-                Some(tint) => (
-                    (tint.r * 0.45 + 0.55).clamp(0.0, 1.0),
-                    (tint.g * 0.45 + 0.55).clamp(0.0, 1.0),
-                    (tint.b * 0.45 + 0.55).clamp(0.0, 1.0),
-                ),
-                None => (1.0, 1.0, 1.0),
+            let (tr, tg, tb) = if is_dark {
+                match border_tint {
+                    Some(tint) => (
+                        (tint.r * 0.45 + 0.55).clamp(0.0, 1.0),
+                        (tint.g * 0.45 + 0.55).clamp(0.0, 1.0),
+                        (tint.b * 0.45 + 0.55).clamp(0.0, 1.0),
+                    ),
+                    None => (1.0, 1.0, 1.0),
+                }
+            } else {
+                match border_tint {
+                    Some(tint) => (
+                        (tint.r * 0.65 + 0.08 * 0.35).clamp(0.0, 1.0),
+                        (tint.g * 0.65 + 0.12 * 0.35).clamp(0.0, 1.0),
+                        (tint.b * 0.65 + 0.22 * 0.35).clamp(0.0, 1.0),
+                    ),
+                    None => (0.08, 0.12, 0.22),
+                }
             };
-            let top_rim = (if is_dark { 0.34 + 0.14 * h_t } else { 0.70 + 0.16 * h_t }).min(1.0);
+            let top_rim = (if is_dark { 0.34 + 0.14 * h_t } else { 0.22 + 0.10 * h_t }).min(1.0);
             let rim_stops = [
                 D2D1_GRADIENT_STOP {
                     position: 0.0,
@@ -613,13 +636,19 @@ pub fn draw_ios_capsule_button_cached(
         D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a }
     } else {
         let a = if pressed {
-            0.18
+            0.19
         } else if hovered {
-            0.12
+            0.13
         } else {
             0.07
         };
-        D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a }
+        D2D1_COLOR_F { r: 0.08, g: 0.12, b: 0.22, a }
+    };
+
+    let btn_border = if accent.is_some() || is_dark {
+        None
+    } else {
+        Some(D2D1_COLOR_F { r: 0.08, g: 0.12, b: 0.22, a: 0.20 })
     };
 
     draw_liquid_glass_rect_cached(
@@ -628,7 +657,7 @@ pub fn draw_ios_capsule_button_cached(
         rect,
         radius,
         Some(fill),
-        None,
+        btn_border,
         true,
         hover_t,
         None,

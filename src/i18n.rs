@@ -21,6 +21,14 @@ pub fn btn_use_my_location(lang: Language) -> &'static str {
     pick(lang, "Use My Location", "Konumumu Bul")
 }
 
+pub fn auto_location_on_label(lang: Language) -> &'static str {
+    pick(lang, "Auto Location · On", "Otomatik Konum · Açık")
+}
+
+pub fn btn_turn_off(lang: Language) -> &'static str {
+    pick(lang, "Turn Off", "Kapat")
+}
+
 pub fn locating_status(lang: Language) -> &'static str {
     pick(lang, "Detecting location...", "Konum belirleniyor...")
 }
@@ -55,10 +63,28 @@ pub fn btn_deny_location(lang: Language) -> &'static str {
 
 // --- Music Flyout ---
 
+pub fn music_playing_app(lang: Language, app: &str) -> String {
+    let name = if app.trim().is_empty() { "Spotify" } else { app.trim() };
+    match lang {
+        Language::En => format!("{name} · Playing"),
+        Language::Tr => format!("{name} · Çalıyor"),
+    }
+}
+
+pub fn music_paused_app(lang: Language, app: &str) -> String {
+    let name = if app.trim().is_empty() { "Spotify" } else { app.trim() };
+    match lang {
+        Language::En => format!("{name} · Paused"),
+        Language::Tr => format!("{name} · Duraklatıldı"),
+    }
+}
+
+#[allow(dead_code)]
 pub fn music_playing(lang: Language) -> &'static str {
     pick(lang, "Spotify · Playing", "Spotify · Çalıyor")
 }
 
+#[allow(dead_code)]
 pub fn music_paused(lang: Language) -> &'static str {
     pick(lang, "Spotify · Paused", "Spotify · Duraklatıldı")
 }

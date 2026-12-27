@@ -1,135 +1,84 @@
 # Taskbar Widgets
 
 ![Windows 10/11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
-![Rust](https://img.shields.io/badge/Rust-DirectComposition-orange?logo=rust&logoColor=white)
-![Settings UI](https://img.shields.io/badge/UI-React%20%2B%20WebView2-61DAFB?logo=react&logoColor=black)
 ![Version](https://img.shields.io/badge/Version-v0.2.0-22C55E)
+[![Download](https://img.shields.io/badge/Download-Latest%20Release-blue)](../../releases/latest)
 
-Windows 10 ve 11 görev çubuğu için hafif, yerel (**Rust + Direct3D11 + Direct2D + DirectComposition**) hava durumu ve Spotify (senkron şarkı sözlü) widget uygulaması.
-
----
-
-## Öne Çıkan Özellikler
-
-### Hava Durumu Widget'ı
-- **Çoklu veri kaynağı:** Open-Meteo (varsayılan, API anahtarsız), MET Norway ve wttr.in desteği.
-- **Akıllı konum:** İzin tabanlı otomatik konum algılama veya anlık şehir arama.
-- **Dinamik flyout:** Hava durumuna göre değişen atmosferik arka planlar, hissedilen sıcaklık, nem, rüzgâr, saatlik görünüm ve 6 günlük tahmin çubukları.
-- **Birim & görünüm:** `°C` / `°F` geçişi, arka plan ve kenarlık özelleştirme.
-
-### Müzik & Senkron Şarkı Sözleri Widget'ı
-- **Yalnızca Spotify (Sıfır OAuth):** Windows SMTC (`GlobalSystemMediaTransportControlsSessionManager`) üzerinden sadece Spotify oturumunu okur; diğer medya oynatıcılarını yok sayar.
-- **Canlı şarkı sözleri:** LRCLIB üzerinden senkron `.lrc` sözlerini alır, yerel diskte önbelleğe saklar ve düz metin yedeği sunar.
-- **Görsel zenginlik:** Albüm kapağı çözme, kapaktan renk çıkarımı, canlı ses görselleştirici ve pürüzsüz kayan görev çubuğu sözleri.
-- **Flyout kontrolleri:** Önceki, Oynat/Duraklat, Sonraki, görev çubuğunda söz aç/kapat ve fare tekerleğiyle kaydırılabilir sözler (4 sn sonra otomatik senkrona döner).
-
-### Modern Ayarlar Uygulaması (React + WebView2)
-- **Liquid Glass tasarımı** ve gerçek zamanlı **canlı görev çubuğu önizlemesi**.
-- **Düzenleme Modu (Edit Mode):** Widget'ları görev çubuğu üzerinde doğrudan sağa/sola sürükleyip kenarlarından yeniden boyutlandırma.
-- **Dil desteği:** Türkçe ve İngilizce arayüz, menüler ve flyout'lar.
-
-### Yerel & Hafif Motor
-- DirectComposition ile piksel başına alfa, düşük kaynak tüketimi ve olay tabanlı yeniden çizim.
-- Çoklu monitör seçimi, Per-Monitor V2 DPI, Windows koyu/açık tema uyumu.
-- Tam ekran oyun/video algılandığında otomatik gizlenme ve `TaskbarCreated` kurtarma.
-- Sistem tepsisi ikonu ile hızlı erişim.
+**Lightweight weather and live synced-lyrics music widgets built right into your Windows 10 & 11 taskbar.**
 
 ---
 
-## Kolay Kurulum (Tek Tık)
+## Features
 
-1. Sağdaki **[Releases](../../releases/latest)** bölümünden **`TaskbarWidgets-Setup.exe`** dosyasını indirin.
-2. Dosyaya çift tıklayın.
-   - **Yönetici izni gerektirmez**; `%LOCALAPPDATA%\Programs\TaskbarWidgets` konumuna kurulur.
-   - Başlat Menüsü kısayolu ve Windows **Ayarlar → Uygulamalar** kaldırma kaydı otomatik eklenir.
-   - İsteğe bağlı olarak *Windows ile Başlat* ve masaüstü kısayolu seçilebilir.
-3. Doğrulama için aynı sürümde **`SHA256SUMS.txt`** dosyası da yayınlanır.
+### Weather Widget
+- **Multiple Weather Providers:** Supports **Open-Meteo** (default, no API key needed), **MET Norway**, and **wttr.in**.
+- **Auto-Location or City Search:** Automatically detect your location or search and pick any city manually.
+- **Rich Forecast Flyout:** Atmospheric weather backgrounds, feels-like temperature, humidity, wind speed, hourly forecast, and a 6-day outlook.
+- **Flexible Units & Style:** Quick `°C` / `°F` switching and customizable appearance.
 
-### Kaldırma
-- Windows **Ayarlar → Uygulamalar → Taskbar Widgets → Kaldır** yolunu kullanabilirsiniz.
-- Veya komut satırından:
-  ```powershell
-  .\scripts\uninstall.ps1
-  # Yapılandırma ve şarkı sözü önbelleğini de silmek için:
-  .\scripts\uninstall.ps1 -PurgeData
-  ```
+### Music & Synced Lyrics Widget
+- **Spotify & Custom Music Players:** Works seamlessly with Spotify out of the box—no account login required—and supports custom music players.
+- **Live Synced Lyrics:** Fetches time-synced lyrics from **LRCLIB** with smooth scrolling lyrics right on your taskbar and plain-text fallback when synced lyrics aren't available.
+- **Per-App Volume Control:** Adjust or mute the active music player's volume directly from the flyout without changing your system volume.
+- **Selectable EQ Audio Visualizer:** Live animated equalizer bars with a selectable audio visualizer source.
+- **Adaptive Artwork & Controls:** Displays album art, extracts matching accent colors, and offers quick playback controls plus mouse-wheel lyric scrolling.
 
----
+### Modern Settings Studio
+- **Live Taskbar Preview:** See changes to layout, colors, and typography in real time before applying.
+- **Themes & Background Opacity:** Choose between **Light**, **Dark**, or **Auto** (matches Windows), and fine-tune background-only opacity from `0%` to `100%`.
+- **One-Click Normal / Custom Presets:** Instantly switch between a clean ready-to-go preset and full custom styling.
+- **Dual-Display & Multi-Monitor Support:** Display widgets on a single monitor or enable **Dual-Display Mode** across screens.
+- **Edit Mode:** Drag widgets directly along your taskbar to reposition them and drag their edges to resize.
+- **Smart Auto-Hide:** Automatically hides during fullscreen games and videos so it never gets in your way.
 
-## Güncelleme Rehberi
-
-Mevcut kurulumunuzdaki ayarlar ve önbellek güncelleme sırasında korunur.
-
-### Yöntem 1: Releases Üzerinden (En Kolay)
-Yeni bir sürüm yayınlandığında [Releases](../../releases/latest) sayfasından güncel **`TaskbarWidgets-Setup.exe`** dosyasını indirip çalıştırmanız yeterlidir; çalışan eski sürümü güvenle kapatıp yenisiyle değiştirir.
-
-### Yöntem 2: Tek Komutla Güncelleme (`update.ps1`)
-Depo **gizli (private)** olduğu için `gh` CLI oturumu veya GitHub erişim token'ı ile **SHA-256 doğrulamalı** otomatik güncelleme yapabilirsiniz:
-
-```powershell
-# Çift tıklayarak veya terminalden:
-.\Update-TaskbarWidgets.cmd
-
-# Sadece yeni sürüm var mı kontrol etmek için:
-.\scripts\update.ps1 -CheckOnly
-
-# gh CLI yoksa Personal Access Token ile:
-.\scripts\update.ps1 -Token <GITHUB_PAT>
-```
+### Built-In Updates & Bilingual UI
+- **Automatic Update Checks:** Checks GitHub Releases automatically on launch (and anytime from the **About** tab) so you never miss a release.
+- **English & Turkish:** Full support for both English and Turkish across the Settings Studio, menus, and flyouts.
 
 ---
 
-## Kontroller & Kısayollar
+## Installation
 
-| Eylem | Açıklama |
+1. Download **`TaskbarWidgets-Setup.exe`** from the **[Releases](../../releases/latest)** page.
+2. Run the installer:
+   - **No administrator privileges required.**
+   - Automatically adds a Start Menu shortcut and registers with Windows **Settings → Apps**.
+   - Optionally enable **Start with Windows** and create a desktop shortcut during setup.
+3. *(Optional)* Each release also includes **`SHA256SUMS.txt`** so you can verify your download checksum.
+
+---
+
+## Updating
+
+Your settings and preferences are preserved across updates.
+
+- **Automatic Check:** Taskbar Widgets checks for new versions on GitHub automatically at launch and lets you know when an update is available. You can also check manually from the **About** tab in Settings.
+- **Manual Update:** Download and run the latest **`TaskbarWidgets-Setup.exe`** from the **[Releases](../../releases/latest)** page—it safely closes the running app and installs the update in place.
+
+---
+
+## Uninstalling
+
+1. Open Windows **Settings → Apps → Installed apps** (or **Apps & features** on Windows 10).
+2. Find **Taskbar Widgets** and click **Uninstall**.
+
+---
+
+## Quick Controls & Tips
+
+| Action | What It Does |
 | --- | --- |
-| **Sol tık** (Hava / Müzik) | İlgili flyout panelini açar / kapatır |
-| **Sağ tık** (Widget / Tepsi) | Ayarlar, Düzenleme Modu, yenileme, başlangıç ve çıkış menüsü |
-| **Düzenleme Modu** | Widget'ı sürükleyerek konumlandır, kenarlarından boyutlandır |
-| **Müzik Flyout** | Önceki / Oynat-Duraklat / Sonraki, sözleri aç/kapat, tekerlekle kaydır |
-| **Hava Durumu Flyout** | Şehir arama, `°C`/`°F` geçişi, manuel yenileme |
+| **Left-click** a widget | Opens or closes the Weather or Music flyout |
+| **Right-click** a widget or tray icon | Opens quick menu (Settings, Edit Mode, Refresh, Startup, Exit) |
+| **Edit Mode** | Drag widgets directly on the taskbar to move, or drag edges to resize |
+| **Music Flyout — Volume / Mute** | Adjusts or mutes only the active music app's volume |
+| **Music Flyout — Scroll wheel** | Scrolls through lyrics manually (auto-resumes sync after a few seconds) |
+| **Weather Flyout** | Search cities, switch between `°C` / `°F`, or refresh the forecast |
 
 ---
 
-## Yapılandırma & Önbellek
+## Privacy
 
-| Tür | Konum |
-| --- | --- |
-| Yapılandırma dosyası | `%APPDATA%\taskbar-widgets\config\config.toml` |
-| Şarkı sözü önbelleği | `%LOCALAPPDATA%\taskbar-widgets\cache\lyrics\` |
-| Kurulum dizini | `%LOCALAPPDATA%\Programs\TaskbarWidgets` |
-
----
-
-## Geliştirici & Sürüm Yayınlama
-
-### Gereksinimler
-- Windows 10/11 (x64)
-- Rust (`stable-x86_64-pc-windows-gnu`) ve MinGW64 (`windres`)
-- Node.js 20+ (Settings UI için)
-
-### Derleme ve Test
-```powershell
-# Settings UI bağımlılıkları ve derleme
-cd settings-ui
-npm ci
-npm run build
-cd ..
-
-# Testler
-cargo test
-
-# Tek dosya kurulum paketi (dist\TaskbarWidgets-Setup.exe)
-.\Build-Setup.cmd
-```
-
-### Yeni Sürüm Yayınlama
-`v*` etiketleri GitHub Actions (`.github/workflows/release.yml`) tarafından otomatik derlenip `TaskbarWidgets-Setup.exe` ve `SHA256SUMS.txt` ile **Release** olarak yayınlanır:
-
-```powershell
-# Sürümü artırır, testleri çalıştırır, commit + tag atar ve GitHub'a gönderir:
-.\scripts\release.ps1 -Version 0.2.1
-
-# GitHub Actions beklemeden yerel derleyip doğrudan Release yayınlamak için:
-.\scripts\release.ps1 -Version 0.2.1 -LocalBuild
-```
+- **Local settings only:** All preferences are stored locally on your device.
+- **Location used strictly for weather:** If you enable auto-location, your location is only used to fetch your local weather forecast.
+- **No tracking or analytics:** Taskbar Widgets does not collect telemetry, usage analytics, or personal data.

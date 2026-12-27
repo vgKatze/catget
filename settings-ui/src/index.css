@@ -67,7 +67,7 @@ textarea,
 .ios-button {
   appearance: none;
   border: 1px solid var(--border-card);
-  background: var(--bg-card-hover);
+  background: var(--bg-button, var(--bg-card-hover));
   color: var(--text-primary);
   border-radius: 10px;
   padding: 7px 14px;
@@ -87,8 +87,24 @@ textarea,
   filter: brightness(1.06);
 }
 
+:root:not([data-theme='dark']) .ios-button:not(.ios-button-accent):not(.ios-button-danger) {
+  background: #eef1f8;
+  border-color: rgba(20, 28, 46, 0.12);
+}
+
+:root:not([data-theme='dark']) .ios-button:not(.ios-button-accent):not(.ios-button-danger):hover {
+  background: #e2e7f2;
+  filter: none;
+}
+
 .ios-button:active {
   transform: scale(0.965);
+}
+
+.ios-button:disabled {
+  opacity: 0.58;
+  cursor: not-allowed;
+  transform: none;
 }
 
 .ios-button-accent {
@@ -106,6 +122,7 @@ textarea,
 
 .ios-button-danger:hover {
   background: rgba(255, 59, 48, 0.22);
+  filter: none;
 }
 
 .ios-slider-input {

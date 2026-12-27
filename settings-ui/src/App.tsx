@@ -1,6 +1,6 @@
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { CloudSun, Info, Music2, Settings2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import {
   DEV_FALLBACK_STATE,
   isNativeHost,
@@ -29,7 +29,9 @@ function mergePatch<T extends Record<string, any>>(base: T, patch: Record<string
 }
 
 export function App() {
-  const [state, setState] = useState<SettingsStatePayload>(DEV_FALLBACK_STATE);
+  const [state, setState] = useState<SettingsStatePayload>(
+    () => window.__TW_INITIAL_STATE__ ?? DEV_FALLBACK_STATE
+  );
   const [activeTab, setActiveTab] = useState<SettingsTab>('general');
   const [advancedOpen, setAdvancedOpen] = useState<Record<string, boolean>>({});
   const [consentOpen, setConsentOpen] = useState(false);
@@ -42,12 +44,21 @@ export function App() {
         setActiveTab(msg.tab);
       }
     });
-    sendCommand({ type: 'ready' });
-    return unsub;
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        sendCommand({ type: 'ready' });
+      });
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+      unsub();
+    };
   }, []);
 
-  // Apply resolved theme while preserving authentic iOS 26 system blue UI accent cohesion
-  useEffect(() => {
+  // Apply resolved theme synchronously before paint to prevent white flash.
+  useLayoutEffect(() => {
     const root = document.documentElement;
     root.setAttribute('data-theme', state.resolved_theme);
   }, [state.resolved_theme]);
@@ -225,6 +236,15 @@ export function App() {
                     >
                       {item.label}
                     </span>
+                    {item.id === 'about' && state.update?.status === 'update_available' && (
+                      <span
+                        className="relative z-10 ml-auto h-2 w-2 rounded-full"
+                        style={{
+                          background: 'var(--accent)',
+                          boxShadow: '0 0 8px var(--accent)',
+                        }}
+                      />
+                    )}
                   </button>
                 );
               })}
@@ -292,6 +312,12 @@ export function App() {
                     config={state.config}
                     moveMode={state.move_mode}
                     advancedOpen={!!advancedOpen.general}
+                    allAdvancedDefault={
+                      state.weather_is_default_advanced && state.music_is_default_advanced
+                    }
+                    hasSavedCustom={
+                      state.has_saved_weather_custom || state.has_saved_music_custom
+                    }
                     onToggleAdvanced={() => handleToggleAdvanced('general')}
                     onUpdateConfig={handleUpdateConfig}
                     onToggleMoveMode={() => sendCommand({ type: 'toggleMoveMode' })}
@@ -299,6 +325,9 @@ export function App() {
                     onToggleStartup={() => sendCommand({ type: 'toggleStartup' })}
                     onOpenConfig={() => sendCommand({ type: 'openConfigFile' })}
                     onResetDefaults={() => sendCommand({ type: 'resetDefaults' })}
+                    onToggleAdvancedPreset={() =>
+                      sendCommand({ type: 'toggleAdvancedPreset', target: 'all' })
+                    }
                   />
                 )}
 
@@ -311,6 +340,8 @@ export function App() {
                     citySuggestions={state.city_suggestions}
                     citySearchLoading={state.city_search_loading}
                     advancedOpen={!!advancedOpen.weather}
+                    isDefaultAdvanced={state.weather_is_default_advanced}
+                    hasSavedCustom={state.has_saved_weather_custom}
                     onToggleAdvanced={() => handleToggleAdvanced('weather')}
                     onUpdateConfig={handleUpdateConfig}
                     onRefreshWeather={() => sendCommand({ type: 'refreshWeather' })}
@@ -320,6 +351,9 @@ export function App() {
                     onSelectCity={handleSelectCity}
                     onRequestLocation={handleRequestLocation}
                     onToggleAutoLocation={handleToggleAutoLocation}
+                    onToggleAdvancedPreset={() =>
+                      sendCommand({ type: 'toggleAdvancedPreset', target: 'weather' })
+                    }
                   />
                 )}
 
@@ -327,10 +361,18 @@ export function App() {
                   <MusicTab
                     t={t}
                     config={state.config}
+                    availableMediaApps={state.available_media_apps}
+                    availableAudioApps={state.available_audio_apps}
                     advancedOpen={!!advancedOpen.music}
+                    isDefaultAdvanced={state.music_is_default_advanced}
+                    hasSavedCustom={state.has_saved_music_custom}
                     onToggleAdvanced={() => handleToggleAdvanced('music')}
                     onUpdateConfig={handleUpdateConfig}
                     onResyncSpotify={() => sendCommand({ type: 'resyncSpotify' })}
+                    onRefreshAudioApps={() => sendCommand({ type: 'refreshAudioApps' })}
+                    onToggleAdvancedPreset={() =>
+                      sendCommand({ type: 'toggleAdvancedPreset', target: 'music' })
+                    }
                   />
                 )}
 
@@ -341,8 +383,12 @@ export function App() {
                     version={state.version}
                     configPath={state.config_path}
                     lyricsCachePath={state.lyrics_cache_path}
+                    update={state.update}
                     onOpenConfig={() => sendCommand({ type: 'openConfigFile' })}
                     onOpenLyricsCache={() => sendCommand({ type: 'openLyricsCache' })}
+                    onCheckForUpdates={() => sendCommand({ type: 'checkForUpdates' })}
+                    onInstallUpdate={() => sendCommand({ type: 'installUpdate' })}
+                    onOpenReleaseUrl={() => sendCommand({ type: 'openReleaseUrl' })}
                   />
                 )}
               </motion.div>

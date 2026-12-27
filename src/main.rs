@@ -20,7 +20,7 @@ use crate::media::artwork::{
 };
 use crate::media::audio_viz::AudioVizService;
 use crate::media::smtc::{spawn_smtc_watcher, MediaServiceHandle, MediaTrackState};
-use crate::media::timeline::{now_winrt_ticks, PlaybackStatus};
+use crate::media::timeline::{now_winrt_ticks, process_exe_hint_from_aumid, PlaybackStatus};
 use crate::platform::diag;
 use crate::platform::flyout::{
     apply_flyout_backdrop, compute_flyout_rect, create_flyout_window, expand_flyout_window_rect,
@@ -45,7 +45,7 @@ use crate::platform::settings_win::{
 use crate::platform::startup::{is_startup_enabled, set_startup_enabled};
 use crate::platform::taskbar::{
     compute_edit_resize, find_primary_taskbar_hwnd, solve_widget_placements, spawn_inspector,
-    AdjacencySide, InspectorOutput, Rect, TaskbarAlignment, TaskbarInspectorHandle,
+    AdjacencySide, InspectorOutput, LayoutResult, Rect, TaskbarAlignment, TaskbarInspectorHandle,
     TaskbarSnapshot,
 };
 use crate::platform::theme::{detect_taskbar_theme, detect_windows_accent_color, ResolvedTheme};
@@ -54,6 +54,7 @@ use crate::platform::tray::{
     CMD_TRAY_RESYNC_SPOTIFY, CMD_TRAY_SETTINGS, CMD_TRAY_STARTUP, CMD_TRAY_TOGGLE_MUSIC,
     CMD_TRAY_TOGGLE_WEATHER, WM_APP_TRAY_CALLBACK,
 };
+use crate::platform::updater::{spawn_update_service, UpdateServiceHandle, UpdateState};
 use crate::platform::vsync::{VsyncPacer, WM_APP_VSYNC_TICK};
 use crate::platform::window::{
     apply_embedded_widget_placement, create_host_window, create_widget_window,
@@ -131,6 +132,7 @@ const WM_APP_ACTIVATE_SETTINGS: u32 = 0x8000 + 35;
 const WM_APP_QUIT_CLEAN: u32 = 0x8000 + 36;
 const WM_APP_SETTINGS_IPC: u32 = 0x8000 + 37;
 const WM_APP_WEATHER_SCENE_READY: u32 = 0x8000 + 38;
+const WM_APP_UPDATE_STATE: u32 = 0x8000 + 39;
 const TIMER_DEBOUNCE_REFRESH: usize = 1;
 const TIMER_SMOKE_EXIT: usize = 2;
 const TIMER_LYRICS_TICK: usize = 3;
@@ -142,6 +144,7 @@ const TIMER_FLYOUT_HIDE_WEATHER: usize = 12;
 const TIMER_FLYOUT_HIDE_MUSIC: usize = 13;
 const TIMER_OPEN_SETTINGS_INIT: usize = 14;
 const TIMER_SETTINGS_SHOW_FALLBACK: usize = 15;
+const TIMER_SETTINGS_BOUNDS_NUDGE: usize = 16;
 
 #[derive(Debug, Clone, Copy)]
 struct EditDragState {
@@ -210,9 +213,25 @@ static PENDING_CITY_SUGGESTIONS: OnceLock<Mutex<Option<(CitySearchTarget, String
 static PENDING_DETECTED_LOCATION: OnceLock<Mutex<Option<Result<DetectedLocation, String>>>> = OnceLock::new();
 static PENDING_SETTINGS_IPC: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
 static PENDING_WEATHER_SCENE: OnceLock<Mutex<Option<DecodedWeatherScene>>> = OnceLock::new();
+static PENDING_UPDATE_STATE: OnceLock<Mutex<Option<UpdateState>>> = OnceLock::new();
 static VSYNC_TICK_PENDING: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 static TASKBAR_CREATED_MSG: AtomicU32 = AtomicU32::new(0);
 static HOST_HWND_RAW: AtomicIsize = AtomicIsize::new(0);
+
+struct SecondaryWidgetPair {
+    taskbar_hwnd: isize,
+    monitor_rect: Rect,
+    snapshot: TaskbarSnapshot,
+    layout: LayoutResult,
+    weather_hwnd: HWND,
+    music_hwnd: HWND,
+    weather_surface: WidgetSurface,
+    music_surface: WidgetSurface,
+    weather_motion: TaskbarWidgetMotion,
+    music_motion: TaskbarWidgetMotion,
+    weather_hovered: bool,
+    music_hovered: bool,
+}
 
 struct UiRuntime {
     state: AppState,
@@ -253,9 +272,14 @@ struct UiRuntime {
     weather_motion: TaskbarWidgetMotion,
     music_motion: TaskbarWidgetMotion,
     active_flyout: Option<WidgetKind>,
+    active_flyout_monitor: Option<usize>,
     morphing_out: Option<WidgetKind>,
     last_flyout_closed: Option<(WidgetKind, Rect, Instant)>,
     last_monitor_rect: Rect,
+    secondary_widgets: Vec<SecondaryWidgetPair>,
+    pending_location_enable_auto: bool,
+    update_state: UpdateState,
+    update_service: UpdateServiceHandle,
     album_art_cache: Option<(String, ID2D1Bitmap1)>,
     prev_album_art: Option<ID2D1Bitmap1>,
     art_crossfade: SpringValue,
@@ -489,6 +513,7 @@ fn run() -> Result<()> {
     PENDING_DETECTED_LOCATION.get_or_init(|| Mutex::new(None));
     PENDING_SETTINGS_IPC.get_or_init(|| Mutex::new(Vec::new()));
     PENDING_WEATHER_SCENE.get_or_init(|| Mutex::new(None));
+    PENDING_UPDATE_STATE.get_or_init(|| Mutex::new(None));
 
     let tokio_rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -543,6 +568,8 @@ fn run() -> Result<()> {
     let vsync = VsyncPacer::spawn(host_hwnd);
     let _ = VSYNC_TICK_PENDING.set(vsync.tick_pending_flag());
     let audio_viz = AudioVizService::spawn();
+    audio_viz.set_eq_source(config.music.eq_audio_source.clone());
+    audio_viz.refresh_audio_apps();
 
     let gfx = GraphicsContext::new().context("GraphicsContext::new")?;
     let weather_surface = WidgetSurface::new(&gfx, weather_hwnd, 110, 40, 96)
@@ -607,21 +634,47 @@ fn run() -> Result<()> {
     ]);
 
     let notify_media_hwnd = host_hwnd.0 as isize;
-    let (media_service, smtc_thread) = spawn_smtc_watcher(Box::new(move |media_state| {
-        if let Some(slot) = PENDING_MEDIA.get() {
-            if let Ok(mut guard) = slot.lock() {
-                *guard = Some(media_state);
+    let (media_service, smtc_thread) = spawn_smtc_watcher(
+        config.music.media_source_mode,
+        config.music.media_app_filter.clone(),
+        Box::new(move |media_state| {
+            if let Some(slot) = PENDING_MEDIA.get() {
+                if let Ok(mut guard) = slot.lock() {
+                    *guard = Some(media_state);
+                }
             }
-        }
-        unsafe {
-            let _ = PostMessageW(
-                HWND(notify_media_hwnd as *mut _),
-                WM_APP_MEDIA_UPDATED,
-                WPARAM(0),
-                LPARAM(0),
-            );
-        }
-    }));
+            unsafe {
+                let _ = PostMessageW(
+                    HWND(notify_media_hwnd as *mut _),
+                    WM_APP_MEDIA_UPDATED,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        }),
+    );
+
+    let notify_update_hwnd = host_hwnd.0 as isize;
+    let initial_update_state = UpdateState::initial(env!("CARGO_PKG_VERSION"));
+    let update_service = spawn_update_service(
+        tokio_rt.handle(),
+        env!("CARGO_PKG_VERSION").to_string(),
+        Box::new(move |u_state| {
+            if let Some(slot) = PENDING_UPDATE_STATE.get() {
+                if let Ok(mut guard) = slot.lock() {
+                    *guard = Some(u_state);
+                }
+            }
+            unsafe {
+                let _ = PostMessageW(
+                    HWND(notify_update_hwnd as *mut _),
+                    WM_APP_UPDATE_STATE,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        }),
+    );
 
     let notify_weather_hwnd = host_hwnd.0 as isize;
     let notify_sug_hwnd = host_hwnd.0 as isize;
@@ -768,6 +821,7 @@ fn run() -> Result<()> {
             weather_motion: TaskbarWidgetMotion::default(),
             music_motion: TaskbarWidgetMotion::default(),
             active_flyout: None,
+            active_flyout_monitor: None,
             morphing_out: None,
             last_flyout_closed: None,
             last_monitor_rect: Rect {
@@ -776,6 +830,10 @@ fn run() -> Result<()> {
                 right: 1920,
                 bottom: 1080,
             },
+            secondary_widgets: Vec::new(),
+            pending_location_enable_auto: false,
+            update_state: initial_update_state,
+            update_service,
             album_art_cache: None,
             prev_album_art: None,
             art_crossfade: SpringValue::new(1.0, SpringConfig::from_visual_duration(0.32, 0.0)),
@@ -865,6 +923,7 @@ fn run() -> Result<()> {
         if let Some(mut rt) = cell.borrow_mut().take() {
             rt.vsync.shutdown();
             rt.audio_viz.shutdown();
+            rt.update_service.shutdown();
             if rt.state.smoke_test {
                 let (weather_fetched, weather_city, weather_temp, weather_condition) =
                     match rt.state.weather.as_ref() {
@@ -996,10 +1055,23 @@ fn run_lyrics_cli_test(spec: &str) -> Result<()> {
 
 fn widget_kind_from_hwnd(rt: &UiRuntime, hwnd: HWND) -> WidgetKind {
     if hwnd == rt.music_hwnd {
-        WidgetKind::Music
-    } else {
-        WidgetKind::Weather
+        return WidgetKind::Music;
     }
+    for sec in &rt.secondary_widgets {
+        if hwnd == sec.music_hwnd {
+            return WidgetKind::Music;
+        }
+        if hwnd == sec.weather_hwnd {
+            return WidgetKind::Weather;
+        }
+    }
+    WidgetKind::Weather
+}
+
+fn widget_monitor_index_from_hwnd(rt: &UiRuntime, hwnd: HWND) -> Option<usize> {
+    rt.secondary_widgets
+        .iter()
+        .position(|s| hwnd == s.weather_hwnd || hwnd == s.music_hwnd)
 }
 
 fn flyout_kind_from_hwnd(rt: &UiRuntime, hwnd: HWND) -> WidgetKind {
@@ -1032,11 +1104,14 @@ fn pick_weather_palette(rt: &UiRuntime) -> DynamicWeatherPalette {
 }
 
 fn sync_audio_viz(rt: &mut UiRuntime) {
-    let spotify_playing =
+    let music_playing =
         rt.state.media.active && rt.state.media.status == PlaybackStatus::Playing;
     let music_open = rt.active_flyout == Some(WidgetKind::Music);
+    let custom_eq = rt.state.config.music.eq_audio_source.starts_with("app:");
+    let any_music_visible = rt.state.layout.music.visible
+        || rt.secondary_widgets.iter().any(|s| s.layout.music.visible);
     let want_active = !rt.state.smoke_test
-        && (music_open || (spotify_playing && rt.state.layout.music.visible));
+        && (music_open || ((music_playing || custom_eq) && any_music_visible));
     rt.audio_viz.set_active(want_active);
 }
 
@@ -1279,20 +1354,30 @@ fn rerender_flyout_dt_opt(rt: &mut UiRuntime, kind: WidgetKind, dt_secs: f32, co
 }
 
 fn flyout_rect_for(rt: &UiRuntime, kind: WidgetKind) -> Rect {
+    let (anchor, monitor_rect, dpi) = match rt.active_flyout_monitor.and_then(|i| rt.secondary_widgets.get(i)) {
+        Some(sec) => match kind {
+            WidgetKind::Weather => (sec.layout.weather.rect, sec.monitor_rect, sec.layout.weather.dpi.max(96)),
+            WidgetKind::Music => (sec.layout.music.rect, sec.monitor_rect, sec.layout.music.dpi.max(96)),
+        },
+        None => match kind {
+            WidgetKind::Weather => (rt.state.layout.weather.rect, rt.last_monitor_rect, rt.state.layout.weather.dpi.max(96)),
+            WidgetKind::Music => (rt.state.layout.music.rect, rt.last_monitor_rect, rt.state.layout.music.dpi.max(96)),
+        },
+    };
     match kind {
         WidgetKind::Weather => compute_flyout_rect(
-            rt.state.layout.weather.rect,
-            rt.last_monitor_rect,
+            anchor,
+            monitor_rect,
             WEATHER_FLYOUT_W_DIP,
             WEATHER_FLYOUT_H_DIP,
-            rt.state.layout.weather.dpi.max(96),
+            dpi,
         ),
         WidgetKind::Music => compute_flyout_rect(
-            rt.state.layout.music.rect,
-            rt.last_monitor_rect,
+            anchor,
+            monitor_rect,
             MUSIC_FLYOUT_W_DIP,
             MUSIC_FLYOUT_H_DIP,
-            rt.state.layout.music.dpi.max(96),
+            dpi,
         ),
     }
 }
@@ -1541,24 +1626,46 @@ fn open_flyout(rt: &mut UiRuntime, kind: WidgetKind) {
         }
     }
 
-    let (hwnd, anchor, dpi, w_dip, h_dip) = match kind {
-        WidgetKind::Weather => (
-            rt.weather_flyout_hwnd,
-            rt.state.layout.weather.rect,
-            rt.state.layout.weather.dpi.max(96),
-            WEATHER_FLYOUT_W_DIP,
-            WEATHER_FLYOUT_H_DIP,
-        ),
-        WidgetKind::Music => (
-            rt.music_flyout_hwnd,
-            rt.state.layout.music.rect,
-            rt.state.layout.music.dpi.max(96),
-            MUSIC_FLYOUT_W_DIP,
-            MUSIC_FLYOUT_H_DIP,
-        ),
+    let (hwnd, anchor, monitor_rect, dpi, w_dip, h_dip) = match rt.active_flyout_monitor.and_then(|i| rt.secondary_widgets.get(i)) {
+        Some(sec) => match kind {
+            WidgetKind::Weather => (
+                rt.weather_flyout_hwnd,
+                sec.layout.weather.rect,
+                sec.monitor_rect,
+                sec.layout.weather.dpi.max(96),
+                WEATHER_FLYOUT_W_DIP,
+                WEATHER_FLYOUT_H_DIP,
+            ),
+            WidgetKind::Music => (
+                rt.music_flyout_hwnd,
+                sec.layout.music.rect,
+                sec.monitor_rect,
+                sec.layout.music.dpi.max(96),
+                MUSIC_FLYOUT_W_DIP,
+                MUSIC_FLYOUT_H_DIP,
+            ),
+        },
+        None => match kind {
+            WidgetKind::Weather => (
+                rt.weather_flyout_hwnd,
+                rt.state.layout.weather.rect,
+                rt.last_monitor_rect,
+                rt.state.layout.weather.dpi.max(96),
+                WEATHER_FLYOUT_W_DIP,
+                WEATHER_FLYOUT_H_DIP,
+            ),
+            WidgetKind::Music => (
+                rt.music_flyout_hwnd,
+                rt.state.layout.music.rect,
+                rt.last_monitor_rect,
+                rt.state.layout.music.dpi.max(96),
+                MUSIC_FLYOUT_W_DIP,
+                MUSIC_FLYOUT_H_DIP,
+            ),
+        },
     };
 
-    let flyout_rect = compute_flyout_rect(anchor, rt.last_monitor_rect, w_dip, h_dip, dpi);
+    let flyout_rect = compute_flyout_rect(anchor, monitor_rect, w_dip, h_dip, dpi);
     let win_rect = expand_flyout_window_rect(flyout_rect, dpi);
     let opens_above = flyout_rect.bottom <= anchor.top;
     let scale_dpi = dpi as f32 / 96.0;
@@ -1750,16 +1857,17 @@ fn open_flyout(rt: &mut UiRuntime, kind: WidgetKind) {
     sync_weather_fx_timer(rt);
 }
 
-fn toggle_flyout(rt: &mut UiRuntime, kind: WidgetKind) {
-    if rt.active_flyout == Some(kind) {
+fn toggle_flyout(rt: &mut UiRuntime, kind: WidgetKind, monitor_idx: Option<usize>) {
+    if rt.active_flyout == Some(kind) && rt.active_flyout_monitor == monitor_idx {
         close_active_flyout(rt, true);
         return;
     }
     if let Some((closed_kind, _, when)) = rt.last_flyout_closed {
-        if closed_kind == kind && when.elapsed() < Duration::from_millis(220) {
+        if closed_kind == kind && rt.active_flyout_monitor == monitor_idx && when.elapsed() < Duration::from_millis(220) {
             return;
         }
     }
+    rt.active_flyout_monitor = monitor_idx;
     open_flyout(rt, kind);
 }
 
@@ -1828,40 +1936,46 @@ fn run_smoke_test_flyouts(rt: &mut UiRuntime) {
     );
 }
 
-fn own_hwnd_list(rt: &UiRuntime) -> [isize; 5] {
-    [
-        rt.weather_hwnd.0 as isize,
-        rt.music_hwnd.0 as isize,
-        rt.weather_flyout_hwnd.0 as isize,
-        rt.music_flyout_hwnd.0 as isize,
-        rt.settings_host
-            .as_ref()
-            .map(|h| h.hwnd.0 as isize)
-            .unwrap_or(0),
-    ]
-}
-
-fn update_inspector_own_hwnds(rt: &UiRuntime) {
+fn own_hwnd_list(rt: &UiRuntime) -> Vec<isize> {
     let mut list = vec![
         rt.weather_hwnd.0 as isize,
         rt.music_hwnd.0 as isize,
         rt.weather_flyout_hwnd.0 as isize,
         rt.music_flyout_hwnd.0 as isize,
     ];
+    for sec in &rt.secondary_widgets {
+        list.push(sec.weather_hwnd.0 as isize);
+        list.push(sec.music_hwnd.0 as isize);
+    }
     if let Some(host) = rt.settings_host.as_ref() {
         list.push(host.hwnd.0 as isize);
     }
-    rt.inspector.update_own_hwnds(list);
+    list
 }
 
-fn apply_widget_opacity(rt: &UiRuntime) {
-    let op = rt.state.config.general.opacity.clamp(0.45, 1.0);
+fn update_inspector_own_hwnds(rt: &UiRuntime) {
+    rt.inspector.update_own_hwnds(own_hwnd_list(rt));
+}
+
+fn apply_widget_opacity(rt: &mut UiRuntime) {
+    // Compositor visual opacity MUST stay at 1.0 so text, icons, EQ, and album art remain crisp.
+    // Background opacity is painted directly in `taskbar_view.rs` via `config.general.opacity`.
     let _ = rt
         .weather_surface
-        .set_compositor_transform(&rt.gfx.dcomp_device, op, 1.0, 0.0, 0.0, 0.0);
+        .set_compositor_transform(&rt.gfx.dcomp_device, 1.0, 1.0, 0.0, 0.0, 0.0);
     let _ = rt
         .music_surface
-        .set_compositor_transform(&rt.gfx.dcomp_device, op, 1.0, 0.0, 0.0, 0.0);
+        .set_compositor_transform(&rt.gfx.dcomp_device, 1.0, 1.0, 0.0, 0.0, 0.0);
+    for sec in &rt.secondary_widgets {
+        let _ = sec
+            .weather_surface
+            .set_compositor_transform(&rt.gfx.dcomp_device, 1.0, 1.0, 0.0, 0.0, 0.0);
+        let _ = sec
+            .music_surface
+            .set_compositor_transform(&rt.gfx.dcomp_device, 1.0, 1.0, 0.0, 0.0, 0.0);
+    }
+    rt.dirty_weather_widget = true;
+    rt.dirty_music_widget = true;
 }
 
 fn build_settings_payload(rt: &UiRuntime) -> SettingsStatePayload {
@@ -1911,6 +2025,13 @@ fn build_settings_payload(rt: &UiRuntime) -> SettingsStatePayload {
         location_error: rt.settings_location_error.clone(),
         city_suggestions: rt.settings_city_suggestions.clone(),
         city_search_loading: rt.settings_city_search_loading,
+        available_media_apps: rt.state.media.available_apps.clone(),
+        available_audio_apps: rt.audio_viz.available_audio_apps(),
+        update: rt.update_state.clone(),
+        weather_is_default_advanced: rt.state.config.is_weather_advanced_default(),
+        music_is_default_advanced: rt.state.config.is_music_advanced_default(),
+        has_saved_weather_custom: rt.state.config.saved_weather_custom.is_some(),
+        has_saved_music_custom: rt.state.config.saved_music_custom.is_some(),
         preview: LivePreviewSnapshot {
             weather_temp,
             weather_city,
@@ -2044,8 +2165,14 @@ fn open_settings_window(rt: &mut UiRuntime) {
         false
     };
 
+    let initial_state_json = serde_json::to_string(&SettingsServerMessage::State {
+        payload: build_settings_payload(rt),
+    })
+    .unwrap_or_else(|_| "{}".to_string());
+    let initial_payload_json = serde_json::to_string(&build_settings_payload(rt))
+        .unwrap_or_else(|_| "null".to_string());
     let notify_hwnd = rt.host_hwnd.0 as isize;
-    match SettingsWebViewHost::open(hwnd, rt.state.theme, move |body| {
+    match SettingsWebViewHost::open(hwnd, rt.state.theme, &initial_payload_json, move |body| {
         if let Some(slot) = PENDING_SETTINGS_IPC.get() {
             if let Ok(mut queue) = slot.lock() {
                 queue.push(body);
@@ -2062,12 +2189,21 @@ fn open_settings_window(rt: &mut UiRuntime) {
     }) {
         Ok(mut host) => {
             host.shown = shown_early;
+            let (cw, ch) = get_client_size(hwnd);
+            host.resize(cw, ch);
+            rt.last_settings_sync_json = initial_state_json;
             rt.settings_host = Some(host);
             update_inspector_own_hwnds(rt);
-            if !shown_early {
-                unsafe {
-                    let _ = SetTimer(rt.host_hwnd, TIMER_SETTINGS_SHOW_FALLBACK, 450, None);
-                }
+            unsafe {
+                let _ = SetTimer(rt.host_hwnd, TIMER_SETTINGS_SHOW_FALLBACK, 450, None);
+            }
+            // Flush any IPC messages that arrived during nested WebView2 init.
+            let queued: Vec<String> = PENDING_SETTINGS_IPC
+                .get()
+                .and_then(|m| m.lock().ok().map(|mut q| std::mem::take(&mut *q)))
+                .unwrap_or_default();
+            for msg_json in queued {
+                handle_settings_ipc_command(rt, &msg_json);
             }
             diag::log_startup("WebView2 Settings host initialized successfully");
             info!("Created lazy WebView2 Settings window");
@@ -2089,6 +2225,7 @@ fn open_settings_window(rt: &mut UiRuntime) {
 fn close_settings_window(rt: &mut UiRuntime) {
     unsafe {
         let _ = KillTimer(rt.host_hwnd, TIMER_SETTINGS_SHOW_FALLBACK);
+        let _ = KillTimer(rt.host_hwnd, TIMER_SETTINGS_BOUNDS_NUDGE);
     }
     if let Some(host) = rt.settings_host.take() {
         let hwnd = host.hwnd;
@@ -2118,8 +2255,16 @@ fn handle_settings_ipc_command(rt: &mut UiRuntime, raw: &str) {
 
     match cmd {
         SettingsIpcCommand::Ready => {
+            if let Some(host) = rt.settings_host.as_mut() {
+                let (cw, ch) = get_client_size(host.hwnd);
+                host.reveal_and_resize(cw, ch);
+            }
+            rt.audio_viz.refresh_audio_apps();
             sync_settings_webview(rt);
             reveal_settings_window_if_hidden(rt);
+            unsafe {
+                let _ = SetTimer(rt.host_hwnd, TIMER_SETTINGS_BOUNDS_NUDGE, 100, None);
+            }
         }
         SettingsIpcCommand::UpdateConfig { patch, commit } => {
             let outcome = apply_config_patch(&mut rt.state.config, &patch);
@@ -2167,6 +2312,17 @@ fn handle_settings_ipc_command(rt: &mut UiRuntime, raw: &str) {
             }
 
             if outcome.any() {
+                if outcome.media_source_changed {
+                    rt.media_service.update_source(
+                        rt.state.config.music.media_source_mode,
+                        rt.state.config.music.media_app_filter.clone(),
+                    );
+                }
+                if outcome.eq_source_changed {
+                    rt.audio_viz
+                        .set_eq_source(rt.state.config.music.eq_audio_source.clone());
+                    sync_vsync_pacer(rt);
+                }
                 apply_config_live(
                     rt,
                     true,
@@ -2199,6 +2355,42 @@ fn handle_settings_ipc_command(rt: &mut UiRuntime, raw: &str) {
                 );
             }
             apply_config_live(rt, true, true, true);
+        }
+        SettingsIpcCommand::ToggleAdvancedPreset { target } => {
+            match target.as_str() {
+                "weather" => rt.state.config.toggle_weather_advanced_preset(),
+                "music" => rt.state.config.toggle_music_advanced_preset(),
+                _ => rt.state.config.toggle_all_advanced_presets(),
+            }
+            apply_config_live(rt, true, true, true);
+        }
+        SettingsIpcCommand::RefreshAudioApps => {
+            rt.audio_viz.refresh_audio_apps();
+            sync_settings_webview(rt);
+        }
+        SettingsIpcCommand::CheckForUpdates => {
+            rt.update_service.check_now();
+        }
+        SettingsIpcCommand::InstallUpdate => {
+            if let Some(url) = rt.update_state.download_url.clone() {
+                rt.update_service
+                    .install_update(url, rt.update_state.sha256_url.clone());
+            }
+        }
+        SettingsIpcCommand::OpenReleaseUrl => {
+            if let Some(url) = rt.update_state.release_url.as_deref() {
+                let wide: Vec<u16> = url.encode_utf16().chain(std::iter::once(0)).collect();
+                unsafe {
+                    let _ = windows::Win32::UI::Shell::ShellExecuteW(
+                        None,
+                        w!("open"),
+                        PCWSTR(wide.as_ptr()),
+                        PCWSTR::null(),
+                        PCWSTR::null(),
+                        windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+                    );
+                }
+            }
         }
         SettingsIpcCommand::ToggleStartup => toggle_startup_setting(rt),
         SettingsIpcCommand::OpenConfigFile => open_path_with_shell(&rt.state.config_path),
@@ -2392,9 +2584,27 @@ fn toggle_startup_setting(rt: &mut UiRuntime) {
     }
 }
 
+fn destroy_secondary_widgets(rt: &mut UiRuntime) {
+    for sec in rt.secondary_widgets.drain(..) {
+        unsafe {
+            if is_valid_window(sec.music_hwnd) {
+                let _ = DestroyWindow(sec.music_hwnd);
+            }
+            if is_valid_window(sec.weather_hwnd) {
+                let _ = DestroyWindow(sec.weather_hwnd);
+            }
+        }
+    }
+    if rt.active_flyout_monitor.is_some() {
+        rt.active_flyout_monitor = None;
+        close_active_flyout_instant(rt, false);
+    }
+}
+
 fn destroy_all_windows(rt: &mut UiRuntime) {
     close_active_flyout_instant(rt, false);
     close_settings_window(rt);
+    destroy_secondary_widgets(rt);
     unsafe {
         let _ = DestroyWindow(rt.music_flyout_hwnd);
         let _ = DestroyWindow(rt.weather_flyout_hwnd);
@@ -2470,6 +2680,17 @@ fn ensure_widgets_above_taskbar(rt: &mut UiRuntime) {
     if rt.state.layout.music.visible {
         let _ = ensure_child_above_xaml_bridge(rt.music_hwnd, tb_hwnd);
     }
+    for sec in &rt.secondary_widgets {
+        let sec_tb = HWND(sec.taskbar_hwnd as *mut _);
+        if is_valid_window(sec_tb) {
+            if sec.layout.weather.visible {
+                let _ = ensure_child_above_xaml_bridge(sec.weather_hwnd, sec_tb);
+            }
+            if sec.layout.music.visible {
+                let _ = ensure_child_above_xaml_bridge(sec.music_hwnd, sec_tb);
+            }
+        }
+    }
     rt.last_zorder_fix = Some(Instant::now());
 }
 
@@ -2534,6 +2755,7 @@ fn apply_layout_and_render(rt: &mut UiRuntime, output: InspectorOutput) {
     apply_embedded_widget_placement(rt.music_hwnd, tb_hwnd, layout.music);
 
     apply_widget_opacity(rt);
+    reconcile_secondary_widgets(rt, &output.secondary);
     ensure_widgets_above_taskbar(rt);
 
     // Pre-position hidden flyout HWNDs (expanded with transparent bleed margin) so clicking never stalls.
@@ -2568,8 +2790,204 @@ fn apply_layout_and_render(rt: &mut UiRuntime, output: InspectorOutput) {
     }
 }
 
+fn reconcile_secondary_widgets(rt: &mut UiRuntime, secondary: &[(TaskbarSnapshot, LayoutResult)]) {
+    let mut own_changed = false;
+    while rt.secondary_widgets.len() > secondary.len() {
+        if let Some(sec) = rt.secondary_widgets.pop() {
+            unsafe {
+                if is_valid_window(sec.music_hwnd) {
+                    let _ = DestroyWindow(sec.music_hwnd);
+                }
+                if is_valid_window(sec.weather_hwnd) {
+                    let _ = DestroyWindow(sec.weather_hwnd);
+                }
+            }
+            own_changed = true;
+        }
+    }
+
+    for (idx, (snap, layout)) in secondary.iter().enumerate() {
+        let tb_hwnd = HWND(snap.hwnd_raw as *mut _);
+        if !is_valid_window(tb_hwnd) {
+            continue;
+        }
+        if idx >= rt.secondary_widgets.len() {
+            let Ok(w_hwnd) =
+                create_widget_window(w!("TaskbarWidgets - Weather"), false, Some(tb_hwnd))
+            else {
+                continue;
+            };
+            let Ok(m_hwnd) =
+                create_widget_window(w!("TaskbarWidgets - Music"), true, Some(tb_hwnd))
+            else {
+                unsafe { let _ = DestroyWindow(w_hwnd); }
+                continue;
+            };
+            let Ok(w_surf) = WidgetSurface::new(&rt.gfx, w_hwnd, 110, 40, snap.dpi) else {
+                unsafe {
+                    let _ = DestroyWindow(w_hwnd);
+                    let _ = DestroyWindow(m_hwnd);
+                }
+                continue;
+            };
+            let Ok(m_surf) = WidgetSurface::new(&rt.gfx, m_hwnd, 260, 40, snap.dpi) else {
+                unsafe {
+                    let _ = DestroyWindow(w_hwnd);
+                    let _ = DestroyWindow(m_hwnd);
+                }
+                continue;
+            };
+            rt.secondary_widgets.push(SecondaryWidgetPair {
+                taskbar_hwnd: snap.hwnd_raw,
+                monitor_rect: snap.monitor_rect,
+                snapshot: snap.clone(),
+                layout: *layout,
+                weather_hwnd: w_hwnd,
+                music_hwnd: m_hwnd,
+                weather_surface: w_surf,
+                music_surface: m_surf,
+                weather_motion: TaskbarWidgetMotion::default(),
+                music_motion: TaskbarWidgetMotion::default(),
+                weather_hovered: false,
+                music_hovered: false,
+            });
+            own_changed = true;
+        }
+
+        let sec = &mut rt.secondary_widgets[idx];
+        sec.taskbar_hwnd = snap.hwnd_raw;
+        sec.monitor_rect = snap.monitor_rect;
+        sec.snapshot = snap.clone();
+        sec.layout = *layout;
+        if embed_widget_in_taskbar(sec.weather_hwnd, tb_hwnd) {
+            if let Ok(s) = WidgetSurface::new(&rt.gfx, sec.weather_hwnd, 110, 40, snap.dpi) {
+                sec.weather_surface = s;
+            }
+        }
+        if embed_widget_in_taskbar(sec.music_hwnd, tb_hwnd) {
+            if let Ok(s) = WidgetSurface::new(&rt.gfx, sec.music_hwnd, 260, 40, snap.dpi) {
+                sec.music_surface = s;
+            }
+        }
+        if layout.weather.visible {
+            let _ = sec.weather_surface.resize(
+                layout.weather.rect.width().max(1) as u32,
+                layout.weather.rect.height().max(1) as u32,
+                layout.weather.dpi,
+            );
+        }
+        apply_embedded_widget_placement(sec.weather_hwnd, tb_hwnd, layout.weather);
+        if layout.music.visible {
+            let _ = sec.music_surface.resize(
+                layout.music.rect.width().max(1) as u32,
+                layout.music.rect.height().max(1) as u32,
+                layout.music.dpi,
+            );
+        }
+        apply_embedded_widget_placement(sec.music_hwnd, tb_hwnd, layout.music);
+    }
+
+    if own_changed {
+        update_inspector_own_hwnds(rt);
+    }
+    rerender_secondary_widgets(rt, 0.0, true);
+}
+
+fn rerender_secondary_widgets(rt: &mut UiRuntime, dt_secs: f32, commit: bool) {
+    if rt.secondary_widgets.is_empty() {
+        return;
+    }
+    let now = Instant::now();
+    let wp = rt.weather_palette_transition.current(now);
+    let mp = rt.music_palette_transition.current(now);
+    let viz = rt.audio_viz.snapshot();
+    let fade = rt.art_crossfade.value;
+    let art = rt
+        .album_art_cache
+        .as_ref()
+        .filter(|_| rt.state.media.active)
+        .map(|(_, b)| b);
+    let prev_art = rt
+        .prev_album_art
+        .as_ref()
+        .filter(|_| rt.state.media.active && fade < 0.999);
+    let active = rt.state.current_active_lyric();
+    let tr = rt.lyric_transition.sample(now);
+    let lyric_payload = active.as_ref().map(|(_, text, scroll)| ActiveTaskbarLyric {
+        text: text.clone(),
+        scroll_progress: *scroll,
+        incoming_alpha: tr.incoming_alpha,
+        incoming_dy_dip: tr.incoming_dy_dip,
+        incoming_scale: tr.incoming_scale,
+        outgoing: tr.outgoing,
+    });
+
+    for (idx, sec) in rt.secondary_widgets.iter_mut().enumerate() {
+        let mut st = rt.state.clone();
+        st.layout = sec.layout;
+        st.weather_hovered = sec.weather_hovered;
+        st.music_hovered = sec.music_hovered;
+
+        if sec.layout.weather.visible {
+            let neighbor_active = sec.layout.widgets_adjacent
+                && (sec.music_hovered
+                    || (rt.active_flyout == Some(WidgetKind::Music)
+                        && rt.active_flyout_monitor == Some(idx)));
+            let self_open = rt.active_flyout == Some(WidgetKind::Weather)
+                && rt.active_flyout_monitor == Some(idx);
+            let _ = render_widget_opt(
+                &rt.gfx,
+                &sec.weather_surface,
+                &st,
+                WidgetKind::Weather,
+                None,
+                None,
+                1.0,
+                None,
+                crate::media::audio_viz::AudioVizSnapshot::default(),
+                None,
+                Some(&wp),
+                sec.layout.weather_adjacency,
+                neighbor_active,
+                self_open,
+                &mut sec.weather_motion,
+                dt_secs,
+                commit,
+            );
+        }
+        if sec.layout.music.visible {
+            let neighbor_active = sec.layout.widgets_adjacent
+                && (sec.weather_hovered
+                    || (rt.active_flyout == Some(WidgetKind::Weather)
+                        && rt.active_flyout_monitor == Some(idx)));
+            let self_open = rt.active_flyout == Some(WidgetKind::Music)
+                && rt.active_flyout_monitor == Some(idx);
+            let _ = render_widget_opt(
+                &rt.gfx,
+                &sec.music_surface,
+                &st,
+                WidgetKind::Music,
+                art,
+                prev_art,
+                fade,
+                lyric_payload.as_ref(),
+                viz,
+                Some(&mp),
+                None,
+                sec.layout.music_adjacency,
+                neighbor_active,
+                self_open,
+                &mut sec.music_motion,
+                dt_secs,
+                commit,
+            );
+        }
+    }
+}
+
 fn rerender_widget(rt: &mut UiRuntime, kind: WidgetKind) {
     rerender_widget_dt_opt(rt, kind, 0.0, true);
+    rerender_secondary_widgets(rt, 0.0, true);
 }
 
 fn rerender_widget_dt_opt(rt: &mut UiRuntime, kind: WidgetKind, dt_secs: f32, commit: bool) {
@@ -2813,6 +3231,8 @@ unsafe extern "system" fn widget_wnd_proc(
                             }
 
                             let mut media = media;
+                            let target_exe = process_exe_hint_from_aumid(&media.source_aumid);
+                            rt.audio_viz.set_volume_target_exe(target_exe);
                             if let Some((opt_ms, opt_at)) = rt.music_flyout_state.optimistic_seek {
                                 let within_window = opt_at.elapsed() <= Duration::from_millis(650);
                                 let close_to_target =
@@ -2976,17 +3396,32 @@ unsafe extern "system" fn widget_wnd_proc(
         }
 
         WM_APP_SETTINGS_IPC => {
-            let messages: Vec<String> = PENDING_SETTINGS_IPC
+            UI_RUNTIME.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(rt) = guard.as_mut() {
+                        let messages: Vec<String> = PENDING_SETTINGS_IPC
+                            .get()
+                            .and_then(|m| m.lock().ok().map(|mut q| std::mem::take(&mut *q)))
+                            .unwrap_or_default();
+                        for msg_json in messages {
+                            handle_settings_ipc_command(rt, &msg_json);
+                        }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+
+        WM_APP_UPDATE_STATE => {
+            let pending = PENDING_UPDATE_STATE
                 .get()
-                .and_then(|m| m.lock().ok().map(|mut q| std::mem::take(&mut *q)))
-                .unwrap_or_default();
-            if !messages.is_empty() {
+                .and_then(|m| m.lock().ok().and_then(|mut g| g.take()));
+            if let Some(u_state) = pending {
                 UI_RUNTIME.with(|cell| {
                     if let Ok(mut guard) = cell.try_borrow_mut() {
                         if let Some(rt) = guard.as_mut() {
-                            for msg_json in messages {
-                                handle_settings_ipc_command(rt, &msg_json);
-                            }
+                            rt.update_state = u_state;
+                            sync_settings_webview(rt);
                         }
                     }
                 });
@@ -3042,20 +3477,24 @@ unsafe extern "system" fn widget_wnd_proc(
                                 Ok(loc) => {
                                     info!(city = %loc.city, source = %loc.source, "Applied detected location");
                                     rt.settings_location_error = None;
+                                    rt.weather_flyout_state.location_error = None;
                                     rt.weather_flyout_state.cancel_edit();
                                     rt.state.config.weather.city = loc.city;
                                     rt.state.config.weather.latitude = Some(loc.latitude);
                                     rt.state.config.weather.longitude = Some(loc.longitude);
-                                    if rt.state.config.weather.location_consent_granted {
+                                    if rt.pending_location_enable_auto && rt.state.config.weather.location_consent_granted {
                                         rt.state.config.weather.auto_location = true;
                                     }
+                                    rt.pending_location_enable_auto = false;
                                     apply_config_live(rt, true, true, false);
                                 }
                                 Err(err) => {
                                     warn!("Location detection failed: {err}");
+                                    rt.pending_location_enable_auto = false;
                                     let lang = rt.state.config.general.language;
-                                    rt.settings_location_error =
-                                        Some(i18n::location_failed(lang).to_string());
+                                    let msg = i18n::location_failed(lang).to_string();
+                                    rt.settings_location_error = Some(msg.clone());
+                                    rt.weather_flyout_state.location_error = Some(msg);
                                     sync_settings_webview(rt);
                                     if rt.active_flyout == Some(WidgetKind::Weather) {
                                         rerender_flyout(rt, WidgetKind::Weather);
@@ -3201,6 +3640,7 @@ unsafe extern "system" fn widget_wnd_proc(
                             any_presented = true;
                         }
                         if any_presented {
+                            rerender_secondary_widgets(rt, dt, false);
                             let _ = rt.gfx.commit_dcomp();
                         }
                         stop_color_fade_if_done(rt);
@@ -3464,7 +3904,24 @@ unsafe extern "system" fn widget_wnd_proc(
                 UI_RUNTIME.with(|cell| {
                     if let Ok(mut guard) = cell.try_borrow_mut() {
                         if let Some(rt) = guard.as_mut() {
+                            if let Some(host) = rt.settings_host.as_mut() {
+                                let (cw, ch) = get_client_size(host.hwnd);
+                                host.reveal_and_resize(cw, ch);
+                            }
                             reveal_settings_window_if_hidden(rt);
+                        }
+                    }
+                });
+                return LRESULT(0);
+            } else if wparam.0 == TIMER_SETTINGS_BOUNDS_NUDGE {
+                let _ = KillTimer(hwnd, TIMER_SETTINGS_BOUNDS_NUDGE);
+                UI_RUNTIME.with(|cell| {
+                    if let Ok(guard) = cell.try_borrow() {
+                        if let Some(rt) = guard.as_ref() {
+                            if let Some(host) = rt.settings_host.as_ref() {
+                                let (cw, ch) = get_client_size(host.hwnd);
+                                host.resize(cw, ch);
+                            }
                         }
                     }
                 });
@@ -3805,13 +4262,14 @@ unsafe extern "system" fn widget_wnd_proc(
                             return;
                         }
                         let kind = widget_kind_from_hwnd(rt, hwnd);
+                        let mon_idx = widget_monitor_index_from_hwnd(rt, hwnd);
                         match kind {
                             WidgetKind::Weather => rt.weather_motion.set_pressed(false),
                             WidgetKind::Music => rt.music_motion.set_pressed(false),
                         }
                         rerender_widget(rt, kind);
                         sync_vsync_pacer(rt);
-                        toggle_flyout(rt, kind);
+                        toggle_flyout(rt, kind, mon_idx);
                     }
                 }
             });
@@ -4392,6 +4850,8 @@ unsafe extern "system" fn flyout_wnd_proc(
                             }
                             WidgetKind::Weather => {
                                 if rt.weather_flyout_state.screen == WeatherScreen::Overview
+                                    && !rt.weather_flyout_state.show_location_prompt
+                                    && !rt.weather_flyout_state.editing_city
                                     && rt.weather_flyout_state.hourly_max_scroll > 1.0
                                     && rt.weather_flyout_state.is_point_in_hourly_strip(x_dip, y_dip)
                                     && !matches!(
@@ -4589,28 +5049,43 @@ unsafe extern "system" fn flyout_wnd_proc(
                                             }
                                         }
                                         WeatherFlyoutAction::RequestAutoLocation => {
+                                            rt.weather_flyout_state.location_error = None;
                                             if rt.state.config.weather.location_consent_granted {
+                                                rt.pending_location_enable_auto = true;
                                                 rt.weather_flyout_state.locating = true;
                                                 rt.weather_service.detect_location(rt.state.config.general.language);
                                             } else {
                                                 rt.weather_flyout_state.show_location_prompt = true;
                                                 rt.weather_flyout_state.hovered_action = None;
+                                                rt.weather_flyout_state.pressed_action = None;
                                             }
+                                        }
+                                        WeatherFlyoutAction::DisableAutoLocation => {
+                                            rt.pending_location_enable_auto = false;
+                                            rt.weather_flyout_state.locating = false;
+                                            rt.weather_flyout_state.location_error = None;
+                                            rt.state.config.weather.auto_location = false;
+                                            apply_config_live(rt, true, false, false);
                                         }
                                         WeatherFlyoutAction::ConfirmLocationConsent => {
                                             rt.weather_flyout_state.show_location_prompt = false;
                                             rt.weather_flyout_state.locating = true;
+                                            rt.weather_flyout_state.location_error = None;
+                                            rt.pending_location_enable_auto = true;
                                             rt.state.config.weather.location_consent_granted = true;
                                             rt.state.config.weather.auto_location = true;
                                             if let Err(e) = rt.state.config.save_to(&rt.state.config_path) {
                                                 warn!("Failed saving config: {e:#}");
                                             }
                                             rt.weather_service.detect_location(rt.state.config.general.language);
+                                            sync_settings_webview(rt);
                                         }
                                         WeatherFlyoutAction::DismissLocationConsent => {
                                             rt.weather_flyout_state.show_location_prompt = false;
                                             rt.weather_flyout_state.hovered_action = None;
+                                            rt.weather_flyout_state.pressed_action = None;
                                         }
+                                        WeatherFlyoutAction::ConsumeModalBody => {}
                                         WeatherFlyoutAction::OpenDetail(target) => {
                                             rt.weather_flyout_state.push_screen(target);
                                             rt.weather_scroll_settling = true;
@@ -4882,6 +5357,24 @@ unsafe extern "system" fn settings_wnd_proc(
 
         WM_PAINT => {
             let _ = ValidateRect(hwnd, None);
+            LRESULT(0)
+        }
+
+        WM_ACTIVATE => {
+            if (wparam.0 & 0xFFFF) != WA_INACTIVE as usize {
+                let (cw, ch) = get_client_size(hwnd);
+                UI_RUNTIME.with(|cell| {
+                    if let Ok(guard) = cell.try_borrow() {
+                        if let Some(rt) = guard.as_ref() {
+                            if let Some(host) = rt.settings_host.as_ref() {
+                                if host.hwnd == hwnd {
+                                    host.resize(cw, ch);
+                                }
+                            }
+                        }
+                    }
+                });
+            }
             LRESULT(0)
         }
 

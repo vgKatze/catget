@@ -12,6 +12,8 @@ interface GeneralTabProps {
   config: Config;
   moveMode: boolean;
   advancedOpen: boolean;
+  allAdvancedDefault: boolean;
+  hasSavedCustom: boolean;
   onToggleAdvanced: () => void;
   onUpdateConfig: (patch: Record<string, unknown>, commit: boolean) => void;
   onToggleMoveMode: () => void;
@@ -19,6 +21,7 @@ interface GeneralTabProps {
   onToggleStartup: () => void;
   onOpenConfig: () => void;
   onResetDefaults: () => void;
+  onToggleAdvancedPreset: () => void;
 }
 
 export function GeneralTab({
@@ -26,6 +29,8 @@ export function GeneralTab({
   config,
   moveMode,
   advancedOpen,
+  allAdvancedDefault,
+  hasSavedCustom,
   onToggleAdvanced,
   onUpdateConfig,
   onToggleMoveMode,
@@ -33,8 +38,10 @@ export function GeneralTab({
   onToggleStartup,
   onOpenConfig,
   onResetDefaults,
+  onToggleAdvancedPreset,
 }: GeneralTabProps) {
   const [confirmingReset, setConfirmingReset] = useState(false);
+  const isTr = config.general.language === 'tr';
 
   return (
     <div className="flex flex-col gap-5 pb-6">
@@ -118,12 +125,14 @@ export function GeneralTab({
           control={
             <IosSegmentedControl<string>
               layoutGroup="general-monitor"
+              compact
               value={config.general.monitor}
               onChange={(monitor) => onUpdateConfig({ general: { monitor } }, true)}
               options={[
                 { value: 'primary', label: t.options.primary },
                 { value: '0', label: t.options.disp1 },
                 { value: '1', label: t.options.disp2 },
+                { value: 'all', label: t.options.bothDisplays },
               ]}
             />
           }
@@ -132,12 +141,44 @@ export function GeneralTab({
         <IosSlider
           label={t.labels.opacity}
           value={config.general.opacity}
-          min={0.45}
+          min={0.0}
           max={1.0}
           step={0.01}
           formatValue={(v) => `${Math.round(v * 100)}%`}
           onChange={(opacity) => onUpdateConfig({ general: { opacity } }, false)}
           onCommit={(opacity) => onUpdateConfig({ general: { opacity } }, true)}
+        />
+        <RowDivider />
+        <SettingRow
+          label={isTr ? 'Özel Widget Ayarları' : 'Custom Widget Settings'}
+          description={
+            allAdvancedDefault
+              ? isTr
+                ? 'Normal ayarlar aktif'
+                : 'Default settings active'
+              : isTr
+                ? 'Özel ayarlar aktif'
+                : 'Custom settings active'
+          }
+          control={
+            <button
+              type="button"
+              disabled={allAdvancedDefault && !hasSavedCustom}
+              onClick={onToggleAdvancedPreset}
+              className={`ios-button ${!allAdvancedDefault ? 'ios-button-accent' : ''}`}
+            >
+              <RotateCcw size={13} />
+              <span>
+                {!allAdvancedDefault
+                  ? isTr
+                    ? 'Normale Çevir'
+                    : 'Switch to Normal'
+                  : isTr
+                    ? 'Özele Dön'
+                    : 'Restore Custom'}
+              </span>
+            </button>
+          }
         />
         <RowDivider />
         <div className="flex flex-wrap items-center justify-end gap-2.5 px-4 py-3.5">

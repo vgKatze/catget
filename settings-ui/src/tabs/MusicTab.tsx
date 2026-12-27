@@ -1,29 +1,69 @@
-import { RefreshCw } from 'lucide-react';
+import { RefreshCw, RotateCcw } from 'lucide-react';
+import { useState } from 'react';
 import { AdvancedDisclosure, GroupedSection, RowDivider, SettingRow } from '../components/GroupedSection';
 import { IosSegmentedControl } from '../components/IosSegmentedControl';
 import { IosSlider } from '../components/IosSlider';
 import { IosSwitch } from '../components/IosSwitch';
 import type { getStrings } from '../i18n';
-import type { Config, WidgetSlot } from '../types';
+import type {
+  AudioAppInfo,
+  Config,
+  MediaAppInfo,
+  MediaSourceMode,
+  WidgetSlot,
+} from '../types';
 
 interface MusicTabProps {
   t: ReturnType<typeof getStrings>;
   config: Config;
+  availableMediaApps: MediaAppInfo[];
+  availableAudioApps: AudioAppInfo[];
   advancedOpen: boolean;
+  isDefaultAdvanced: boolean;
+  hasSavedCustom: boolean;
   onToggleAdvanced: () => void;
   onUpdateConfig: (patch: Record<string, unknown>, commit: boolean) => void;
   onResyncSpotify: () => void;
+  onRefreshAudioApps: () => void;
+  onToggleAdvancedPreset: () => void;
 }
 
 export function MusicTab({
   t,
   config,
+  availableMediaApps,
+  availableAudioApps,
   advancedOpen,
+  isDefaultAdvanced,
+  hasSavedCustom,
   onToggleAdvanced,
   onUpdateConfig,
   onResyncSpotify,
+  onRefreshAudioApps,
+  onToggleAdvancedPreset,
 }: MusicTabProps) {
   const isLeft = config.music.slot === 'auto_left' || config.music.slot === 'left';
+  const isTr = config.general.language === 'tr';
+  const [filterDraft, setFilterDraft] = useState(config.music.media_app_filter);
+  const [eqDraft, setEqDraft] = useState(
+    config.music.eq_audio_source.startsWith('app:')
+      ? config.music.eq_audio_source.slice(4)
+      : ''
+  );
+
+  const toggleFilterChip = (token: string) => {
+    const parts = (config.music.media_app_filter || '')
+      .split(/[,;]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const lower = token.toLowerCase();
+    const exists = parts.some((p) => p.toLowerCase() === lower);
+    const next = exists
+      ? parts.filter((p) => p.toLowerCase() !== lower).join(', ')
+      : [...parts, token].join(', ');
+    setFilterDraft(next);
+    onUpdateConfig({ music: { media_app_filter: next } }, true);
+  };
 
   return (
     <div className="flex flex-col gap-5 pb-6">
@@ -81,6 +121,174 @@ export function MusicTab({
         </div>
       </GroupedSection>
 
+      <GroupedSection title={isTr ? 'MEDYA VE EQ KAYNAĞI' : 'PLAYER & EQ SOURCE'}>
+        <SettingRow
+          label={isTr ? 'Müzik Uygulaması' : 'Music Player'}
+          description={
+            isTr
+              ? 'Ses kontrolü aktif müzik uygulamasına uygulanır'
+              : 'Volume control applies strictly to the active music player'
+          }
+          control={
+            <IosSegmentedControl<MediaSourceMode>
+              layoutGroup="music-source-mode"
+              compact
+              value={config.music.media_source_mode}
+              onChange={(media_source_mode) =>
+                onUpdateConfig({ music: { media_source_mode } }, true)
+              }
+              options={[
+                { value: 'spotify_only', label: 'Spotify' },
+                { value: 'any', label: isTr ? 'Tümü' : 'Any App' },
+                { value: 'custom', label: isTr ? 'Özel' : 'Custom' },
+              ]}
+            />
+          }
+        />
+        {config.music.media_source_mode === 'custom' && (
+          <>
+            <RowDivider />
+            <div className="flex flex-col gap-2 px-4 py-3">
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={filterDraft}
+                  onChange={(e) => setFilterDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      onUpdateConfig({ music: { media_app_filter: filterDraft } }, true);
+                    }
+                  }}
+                  placeholder={
+                    isTr
+                      ? 'Örn: spotube, youtube music, vlc.exe'
+                      : 'e.g. spotube, youtube music, vlc.exe'
+                  }
+                  className="selectable flex-1 rounded-[9px] border px-3 py-1.5 text-[12.5px] outline-none"
+                  style={{
+                    background: 'var(--bg-input)',
+                    borderColor: 'var(--border-card)',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() =>
+                    onUpdateConfig({ music: { media_app_filter: filterDraft } }, true)
+                  }
+                  className="ios-button"
+                >
+                  {t.buttons.apply}
+                </button>
+              </div>
+              {availableMediaApps.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {availableMediaApps.map((app) => {
+                    const active = (config.music.media_app_filter || '')
+                      .toLowerCase()
+                      .includes(app.display_name.toLowerCase());
+                    return (
+                      <button
+                        key={app.aumid}
+                        type="button"
+                        onClick={() => toggleFilterChip(app.display_name)}
+                        className={`ios-button !px-2.5 !py-1 !text-[11.5px] ${active ? 'ios-button-accent' : ''}`}
+                      >
+                        {app.display_name}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          </>
+        )}
+        <RowDivider />
+        <div className="flex flex-col gap-2.5 px-4 py-3">
+          <div className="flex items-center justify-between gap-2">
+            <div className="min-w-0">
+              <div className="text-[13.5px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                {isTr ? 'EQ Ses Kaynağı' : 'EQ Audio Source'}
+              </div>
+              <div className="text-[12px]" style={{ color: 'var(--text-secondary)' }}>
+                {isTr
+                  ? 'EQ göstergesinin veri çekeceği uygulamayı seçin'
+                  : 'Choose which app feeds the EQ visualizer'}
+              </div>
+            </div>
+            <button type="button" onClick={onRefreshAudioApps} className="ios-button !px-2.5 !py-1">
+              <RefreshCw size={12} />
+            </button>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {[
+              { id: 'system', label: isTr ? 'Sistem Sesi' : 'System Audio' },
+              { id: 'active_player', label: isTr ? 'Aktif Oynatıcı' : 'Active Player' },
+              ...availableAudioApps.map((a) => ({
+                id: `app:${a.exe_name}`,
+                label: a.display_name,
+              })),
+            ].map((opt) => {
+              const active = config.music.eq_audio_source.toLowerCase() === opt.id.toLowerCase();
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => onUpdateConfig({ music: { eq_audio_source: opt.id } }, true)}
+                  className={`ios-button !px-2.5 !py-1 !text-[11.5px] ${active ? 'ios-button-accent' : ''}`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="flex items-center gap-2">
+            <input
+              type="text"
+              value={eqDraft}
+              onChange={(e) => setEqDraft(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  const trimmed = eqDraft.trim();
+                  onUpdateConfig(
+                    {
+                      music: {
+                        eq_audio_source: trimmed ? `app:${trimmed.toLowerCase()}` : 'system',
+                      },
+                    },
+                    true
+                  );
+                }
+              }}
+              placeholder={isTr ? 'Özel exe (örn: spotify.exe)' : 'Custom exe (e.g. spotify.exe)'}
+              className="selectable flex-1 rounded-[9px] border px-3 py-1.5 text-[12px] outline-none"
+              style={{
+                background: 'var(--bg-input)',
+                borderColor: 'var(--border-card)',
+                color: 'var(--text-primary)',
+              }}
+            />
+            <button
+              type="button"
+              onClick={() => {
+                const trimmed = eqDraft.trim();
+                onUpdateConfig(
+                  {
+                    music: {
+                      eq_audio_source: trimmed ? `app:${trimmed.toLowerCase()}` : 'system',
+                    },
+                  },
+                  true
+                );
+              }}
+              className="ios-button"
+            >
+              {t.buttons.apply}
+            </button>
+          </div>
+        </div>
+      </GroupedSection>
+
       <GroupedSection title={t.sections.musicGlass}>
         <SettingRow
           label={t.labels.musicBg}
@@ -117,6 +325,38 @@ export function MusicTab({
         open={advancedOpen}
         onToggle={onToggleAdvanced}
       >
+        <SettingRow
+          label={isTr ? 'Hızlı Geçiş' : 'Preset Mode'}
+          description={
+            isDefaultAdvanced
+              ? isTr
+                ? 'Normal ayarlar aktif'
+                : 'Default settings active'
+              : isTr
+                ? 'Özel ayarlar aktif'
+                : 'Custom settings active'
+          }
+          control={
+            <button
+              type="button"
+              disabled={isDefaultAdvanced && !hasSavedCustom}
+              onClick={onToggleAdvancedPreset}
+              className={`ios-button ${!isDefaultAdvanced ? 'ios-button-accent' : ''}`}
+            >
+              <RotateCcw size={13} />
+              <span>
+                {!isDefaultAdvanced
+                  ? isTr
+                    ? 'Normale Çevir'
+                    : 'Switch to Normal'
+                  : isTr
+                    ? 'Özele Dön'
+                    : 'Restore Custom'}
+              </span>
+            </button>
+          }
+        />
+        <RowDivider />
         <IosSlider
           label={t.sliders.lyricOffset}
           value={config.music.lyric_offset_ms}

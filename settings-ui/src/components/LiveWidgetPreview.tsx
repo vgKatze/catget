@@ -54,6 +54,18 @@ function WeatherGlyph({ condition, size, color }: { condition: string; size: num
   }
 }
 
+function scaleRgbaAlpha(css: string, factor: number): string {
+  if (factor <= 0.005) return 'transparent';
+  const match = css.match(
+    /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i
+  );
+  if (!match) return css;
+  const [, r, g, b, aStr] = match;
+  const baseAlpha = aStr !== undefined ? parseFloat(aStr) : 1;
+  const scaledAlpha = Math.max(0, Math.min(1, baseAlpha * factor));
+  return `rgba(${r}, ${g}, ${b}, ${scaledAlpha.toFixed(3)})`;
+}
+
 export function LiveWidgetPreview({
   title,
   subtitle,
@@ -63,7 +75,7 @@ export function LiveWidgetPreview({
 }: LiveWidgetPreviewProps) {
   const isDark = theme === 'dark';
   const [hoveredPill, setHoveredPill] = useState<'weather' | 'music' | null>(null);
-  const opacity = Math.max(0.45, Math.min(1, config.general.opacity));
+  const opacity = Math.max(0, Math.min(1, config.general.opacity));
 
   const weatherOnLeft = config.weather.slot === 'auto_left' || config.weather.slot === 'left';
   const musicOnLeft = config.music.slot === 'auto_left' || config.music.slot === 'left';
@@ -95,18 +107,20 @@ export function LiveWidgetPreview({
   const musicHovered = hoveredPill === 'music';
 
   const weatherBg = config.weather.show_background
-    ? weatherHovered
-      ? preview.weather_hover_css
-      : preview.weather_bg_css
+    ? scaleRgbaAlpha(
+        weatherHovered ? preview.weather_hover_css : preview.weather_bg_css,
+        opacity
+      )
     : 'transparent';
   const weatherBorder = config.weather.show_border
     ? `1px solid ${preview.weather_border_css}`
     : '1px solid transparent';
 
   const musicBg = config.music.show_background
-    ? musicHovered
-      ? preview.music_hover_css
-      : preview.music_bg_css
+    ? scaleRgbaAlpha(
+        musicHovered ? preview.music_hover_css : preview.music_bg_css,
+        opacity
+      )
     : 'transparent';
   const musicBorder = config.music.show_border
     ? `1px solid ${preview.music_border_css}`
@@ -156,7 +170,7 @@ export function LiveWidgetPreview({
       onMouseEnter={() => setHoveredPill('weather')}
       onMouseLeave={() => setHoveredPill(null)}
       animate={{
-        opacity: config.weather.enabled ? opacity : 0.2,
+        opacity: config.weather.enabled ? 1 : 0.25,
         scale: weatherHovered ? 1.02 : 1,
       }}
       transition={{ type: 'spring', visualDuration: 0.26, bounce: 0.16 }}
@@ -169,9 +183,10 @@ export function LiveWidgetPreview({
         borderRadius: weatherBorderRadius,
         background: weatherBg,
         border: weatherBorder,
-        backdropFilter: config.weather.show_background ? 'blur(18px)' : 'none',
+        backdropFilter:
+          config.weather.show_background && opacity > 0.02 ? 'blur(18px)' : 'none',
         boxShadow:
-          config.weather.show_background || config.weather.show_border
+          (config.weather.show_background && opacity > 0.02) || config.weather.show_border
             ? isDark
               ? 'inset 0 1px 0 rgba(255,255,255,0.22), 0 4px 12px rgba(0,0,0,0.26)'
               : 'inset 0 1px 0 rgba(255,255,255,0.88), 0 3px 10px rgba(0,0,0,0.08)'
@@ -181,7 +196,7 @@ export function LiveWidgetPreview({
       {config.weather.show_background && (
         <span
           className="pointer-events-none absolute inset-0"
-          style={{ background: glassSheen }}
+          style={{ background: glassSheen, opacity }}
         />
       )}
       {coupled && (musicHovered || weatherHovered) && (
@@ -243,7 +258,7 @@ export function LiveWidgetPreview({
       onMouseEnter={() => setHoveredPill('music')}
       onMouseLeave={() => setHoveredPill(null)}
       animate={{
-        opacity: config.music.enabled ? opacity : 0.2,
+        opacity: config.music.enabled ? 1 : 0.25,
         scale: musicHovered ? 1.02 : 1,
       }}
       transition={{ type: 'spring', visualDuration: 0.26, bounce: 0.16 }}
@@ -255,9 +270,10 @@ export function LiveWidgetPreview({
         borderRadius: musicBorderRadius,
         background: musicBg,
         border: musicBorder,
-        backdropFilter: config.music.show_background ? 'blur(18px)' : 'none',
+        backdropFilter:
+          config.music.show_background && opacity > 0.02 ? 'blur(18px)' : 'none',
         boxShadow:
-          config.music.show_background || config.music.show_border
+          (config.music.show_background && opacity > 0.02) || config.music.show_border
             ? isDark
               ? 'inset 0 1px 0 rgba(255,255,255,0.20), 0 4px 12px rgba(0,0,0,0.26)'
               : 'inset 0 1px 0 rgba(255,255,255,0.88), 0 3px 10px rgba(0,0,0,0.08)'
@@ -267,7 +283,7 @@ export function LiveWidgetPreview({
       {config.music.show_background && (
         <span
           className="pointer-events-none absolute inset-0"
-          style={{ background: glassSheen }}
+          style={{ background: glassSheen, opacity }}
         />
       )}
       {coupled && (weatherHovered || musicHovered) && (
@@ -313,7 +329,9 @@ export function LiveWidgetPreview({
               className="relative block h-full w-full object-cover"
               style={{
                 borderRadius: mArtRadius,
-                boxShadow: 'inset 0 1px 0 rgba(255,255,255,0.28), 0 0 0 0.75px rgba(255,255,255,0.24)',
+                boxShadow: isDark
+                  ? 'inset 0 1px 0 rgba(255,255,255,0.28), 0 0 0 0.75px rgba(255,255,255,0.24)'
+                  : 'inset 0 1px 0 rgba(255,255,255,0.45), 0 0 0 0.75px rgba(20,28,46,0.16)',
               }}
             />
           ) : (

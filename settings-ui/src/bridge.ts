@@ -10,6 +10,7 @@ declare global {
       postMessage: (message: string) => void;
     };
     __TW_RECEIVE__?: (message: SettingsServerMessage) => void;
+    __TW_INITIAL_STATE__?: SettingsStatePayload;
   }
 }
 
@@ -45,7 +46,7 @@ export const DEV_FALLBACK_STATE: SettingsStatePayload = {
     },
     music: {
       enabled: true,
-      slot: 'auto_right',
+      slot: 'auto_left',
       offset_x: 0,
       offset_y: 0,
       max_width: 260,
@@ -56,6 +57,9 @@ export const DEV_FALLBACK_STATE: SettingsStatePayload = {
       album_art_size: 26,
       max_lyrics_width: 0,
       spotify_only: true,
+      media_source_mode: 'spotify_only',
+      media_app_filter: '',
+      eq_audio_source: 'system',
       show_lyrics_on_taskbar: true,
       show_background: true,
       show_border: true,
@@ -93,6 +97,23 @@ export const DEV_FALLBACK_STATE: SettingsStatePayload = {
   location_error: null,
   city_suggestions: [],
   city_search_loading: false,
+  available_media_apps: [],
+  available_audio_apps: [],
+  update: {
+    status: 'idle',
+    current_version: '0.2.0',
+    latest_version: null,
+    release_url: null,
+    release_notes: null,
+    download_url: null,
+    sha256_url: null,
+    error: null,
+    checked_at: null,
+  },
+  weather_is_default_advanced: true,
+  music_is_default_advanced: true,
+  has_saved_weather_custom: false,
+  has_saved_music_custom: false,
   preview: {
     weather_temp: '18°',
     weather_city: 'Istanbul',

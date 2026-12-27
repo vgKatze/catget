@@ -347,15 +347,20 @@ pub fn render_widget_opt(
         bottom: (h - 1.5).max(2.5),
     };
 
+    let bg_opacity = state.config.general.opacity.clamp(0.0, 1.0);
     match kind {
         WidgetKind::Weather => {
-            let show_bg = state.config.weather.show_background;
+            let show_bg = state.config.weather.show_background && bg_opacity > 0.005;
             let show_border = state.config.weather.show_border;
             if state.move_mode {
                 draw_edit_mode_chrome(&surface.cache, ctx, w, h, state, kind);
             } else if let Some(wp) = weather_palette {
-                let bg_col = lerp_color(wp.bg_tint, wp.hover_tint, hover_t.max(active_t * 0.7));
-                let bg_opt = if show_bg && (bg_col.a > 0.008 || hover_t > 0.01) {
+                let raw_bg = lerp_color(wp.bg_tint, wp.hover_tint, hover_t.max(active_t * 0.7));
+                let bg_col = D2D1_COLOR_F {
+                    a: raw_bg.a * bg_opacity,
+                    ..raw_bg
+                };
+                let bg_opt = if show_bg && (bg_col.a > 0.005 || hover_t > 0.01) {
                     Some(bg_col)
                 } else {
                     None
@@ -378,7 +383,7 @@ pub fn render_widget_opt(
                 }
             } else if (hover_t > 0.01 || active_t > 0.01) && (show_bg || show_border) {
                 let bg = D2D1_COLOR_F {
-                    a: palette.hover_bg.a * hover_t.max(active_t),
+                    a: palette.hover_bg.a * hover_t.max(active_t) * bg_opacity,
                     ..palette.hover_bg
                 };
                 draw_coupled_glass_pill(
@@ -412,13 +417,17 @@ pub fn render_widget_opt(
             return Ok((false, motion_active));
         }
         WidgetKind::Music => {
-            let show_bg = state.config.music.show_background;
+            let show_bg = state.config.music.show_background && bg_opacity > 0.005;
             let show_border = state.config.music.show_border;
             if state.move_mode {
                 draw_edit_mode_chrome(&surface.cache, ctx, w, h, state, kind);
             } else if let Some(mp) = music_palette.filter(|_| state.media.active) {
-                let bg_col = lerp_color(mp.bg_tint, mp.hover_tint, hover_t.max(active_t * 0.7));
-                let bg_opt = if show_bg && (bg_col.a > 0.01 || hover_t > 0.01) {
+                let raw_bg = lerp_color(mp.bg_tint, mp.hover_tint, hover_t.max(active_t * 0.7));
+                let bg_col = D2D1_COLOR_F {
+                    a: raw_bg.a * bg_opacity,
+                    ..raw_bg
+                };
+                let bg_opt = if show_bg && (bg_col.a > 0.005 || hover_t > 0.01) {
                     Some(bg_col)
                 } else {
                     None
@@ -441,7 +450,7 @@ pub fn render_widget_opt(
                 }
             } else if (hover_t > 0.01 || active_t > 0.01) && (show_bg || show_border) {
                 let bg = D2D1_COLOR_F {
-                    a: palette.hover_bg.a * hover_t.max(active_t),
+                    a: palette.hover_bg.a * hover_t.max(active_t) * bg_opacity,
                     ..palette.hover_bg
                 };
                 draw_coupled_glass_pill(

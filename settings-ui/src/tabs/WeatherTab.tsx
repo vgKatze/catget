@@ -1,4 +1,4 @@
-import { Loader2, LocateFixed, RefreshCw } from 'lucide-react';
+import { Loader2, LocateFixed, RefreshCw, RotateCcw } from 'lucide-react';
 import { CitySearchRow } from '../components/CitySearchRow';
 import { AdvancedDisclosure, GroupedSection, RowDivider, SettingRow } from '../components/GroupedSection';
 import { IosSegmentedControl } from '../components/IosSegmentedControl';
@@ -21,6 +21,8 @@ interface WeatherTabProps {
   citySuggestions: CitySuggestion[];
   citySearchLoading: boolean;
   advancedOpen: boolean;
+  isDefaultAdvanced: boolean;
+  hasSavedCustom: boolean;
   onToggleAdvanced: () => void;
   onUpdateConfig: (patch: Record<string, unknown>, commit: boolean) => void;
   onRefreshWeather: () => void;
@@ -30,6 +32,7 @@ interface WeatherTabProps {
   onSelectCity: (sug: CitySuggestion) => void;
   onRequestLocation: () => void;
   onToggleAutoLocation: (next: boolean) => void;
+  onToggleAdvancedPreset: () => void;
 }
 
 export function WeatherTab({
@@ -40,6 +43,8 @@ export function WeatherTab({
   citySuggestions,
   citySearchLoading,
   advancedOpen,
+  isDefaultAdvanced,
+  hasSavedCustom,
   onToggleAdvanced,
   onUpdateConfig,
   onRefreshWeather,
@@ -49,8 +54,10 @@ export function WeatherTab({
   onSelectCity,
   onRequestLocation,
   onToggleAutoLocation,
+  onToggleAdvancedPreset,
 }: WeatherTabProps) {
   const isLeft = config.weather.slot === 'auto_left' || config.weather.slot === 'left';
+  const isTr = config.general.language === 'tr';
 
   return (
     <div className="flex flex-col gap-5 pb-6">
@@ -221,6 +228,38 @@ export function WeatherTab({
         open={advancedOpen}
         onToggle={onToggleAdvanced}
       >
+        <SettingRow
+          label={isTr ? 'Hızlı Geçiş' : 'Preset Mode'}
+          description={
+            isDefaultAdvanced
+              ? isTr
+                ? 'Normal ayarlar aktif'
+                : 'Default settings active'
+              : isTr
+                ? 'Özel ayarlar aktif'
+                : 'Custom settings active'
+          }
+          control={
+            <button
+              type="button"
+              disabled={isDefaultAdvanced && !hasSavedCustom}
+              onClick={onToggleAdvancedPreset}
+              className={`ios-button ${!isDefaultAdvanced ? 'ios-button-accent' : ''}`}
+            >
+              <RotateCcw size={13} />
+              <span>
+                {!isDefaultAdvanced
+                  ? isTr
+                    ? 'Normale Çevir'
+                    : 'Switch to Normal'
+                  : isTr
+                    ? 'Özele Dön'
+                    : 'Restore Custom'}
+              </span>
+            </button>
+          }
+        />
+        <RowDivider />
         <IosSlider
           label={t.sliders.refreshInterval}
           value={config.weather.refresh_minutes}

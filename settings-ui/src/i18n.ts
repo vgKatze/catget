@@ -39,14 +39,14 @@ export function getStrings(lang: Language) {
       music: p(lang, 'Music & Lyrics', 'Müzik ve Sözler'),
       musicSub: p(
         lang,
-        'Strictly Spotify SMTC playback with synced LRCLIB lyrics',
-        'Yalnızca Spotify SMTC kontrolü ve senkron LRCLIB sözleri'
+        'Playback controls, per-app volume, EQ source & synced lyrics',
+        'Oynatma kontrolü, uygulama sesi, EQ kaynağı ve senkron sözler'
       ),
       about: p(lang, 'About', 'Hakkında'),
       aboutSub: p(
         lang,
-        'Architecture overview, privacy model, and local storage',
-        'Mimari özeti, gizlilik modeli ve yerel dosya konumları'
+        'Updates, privacy details, and local storage',
+        'Güncellemeler, gizlilik ve yerel depolama'
       ),
     },
 
@@ -96,7 +96,7 @@ export function getStrings(lang: Language) {
         'Taskbar display used for widgets',
         'Widget\'ların yerleştirileceği monitör'
       ),
-      opacity: p(lang, 'Opacity', 'Saydamlık'),
+      opacity: p(lang, 'Background Opacity', 'Arka Plan Saydamlığı'),
       moveMode: p(lang, 'Edit Mode', 'Düzenleme Modu'),
       moveModeDesc: p(
         lang,
@@ -140,8 +140,8 @@ export function getStrings(lang: Language) {
       showMusic: p(lang, 'Show Music Widget', 'Müzik Widget\'ını Göster'),
       showMusicDesc: p(
         lang,
-        'Strictly tracks Spotify desktop & Store app',
-        'Yalnızca Spotify masaüstü/Store uygulamasını izler'
+        'Control playback, volume, and lyrics from your taskbar',
+        'Görev çubuğundan oynatma, ses ve sözleri kontrol et'
       ),
       showLyrics: p(lang, 'Show Synced Lyrics', 'Senkron Sözleri Göster'),
       showLyricsDesc: p(
@@ -182,6 +182,7 @@ export function getStrings(lang: Language) {
       primary: p(lang, 'Primary', 'Ana'),
       disp1: p(lang, 'Disp 1', 'Ekran 1'),
       disp2: p(lang, 'Disp 2', 'Ekran 2'),
+      bothDisplays: p(lang, 'Both', 'İki Ekran'),
       left: p(lang, 'Left', 'Sol'),
       right: p(lang, 'Right', 'Sağ'),
       autoLeft: p(lang, 'Auto Left', 'Oto Sol'),
@@ -243,9 +244,10 @@ export function getStrings(lang: Language) {
     about: {
       tagline: p(
         lang,
-        'Lightweight native Windows 10/11 taskbar widgets rendered in Rust DirectComposition, paired with a zero-idle-RAM WebView2 + React Settings studio.',
-        'Rust DirectComposition ile çizilen hafif Windows 10/11 görev çubuğu araçları ve kapalıyken sıfır RAM tüketen WebView2 + React Ayarlar penceresi.'
+        'Lightweight Windows 10/11 taskbar widgets for live weather, music controls, and synced lyrics.',
+        'Canlı hava durumu, müzik kontrolü ve senkron şarkı sözleri için hafif Windows 10/11 görev çubuğu araçları.'
       ),
+      updatesTitle: p(lang, 'UPDATES', 'GÜNCELLEMELER'),
       specsTitle: p(lang, 'ARCHITECTURE & FEATURES', 'MİMARİ VE ÖZELLİKLER'),
       engineK: p(lang, 'Widget Engine', 'Widget Motoru'),
       engineV: 'Rust · Direct2D · DirectComposition',

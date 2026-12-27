@@ -73,8 +73,10 @@ pub enum WeatherFlyoutAction {
     FocusCityInput,
     SelectCitySuggestion(usize),
     RequestAutoLocation,
+    DisableAutoLocation,
     ConfirmLocationConsent,
     DismissLocationConsent,
+    ConsumeModalBody,
     OpenDetail(WeatherScreen),
     NavigateBack,
     SelectDailyDay(usize),
@@ -95,6 +97,7 @@ pub struct WeatherFlyoutState {
     pub selected_suggestion: Option<usize>,
     pub show_location_prompt: bool,
     pub locating: bool,
+    pub location_error: Option<String>,
     pub screen: WeatherScreen,
     pub prev_screen: WeatherScreen,
     pub slide_forward: bool,
@@ -144,6 +147,7 @@ impl Default for WeatherFlyoutState {
             selected_suggestion: None,
             show_location_prompt: false,
             locating: false,
+            location_error: None,
             screen: WeatherScreen::Overview,
             prev_screen: WeatherScreen::Overview,
             slide_forward: true,
@@ -375,6 +379,7 @@ impl WeatherFlyoutState {
         self.city_suggestions.clear();
         self.city_search_loading = false;
         self.selected_suggestion = None;
+        self.location_error = None;
     }
 
     pub fn push_char(&mut self, ch: char) {
@@ -758,6 +763,7 @@ pub fn render_weather_flyout_opt(
         WeatherFlyoutAction::HourlyScrollLeft,
         WeatherFlyoutAction::HourlyScrollRight,
         WeatherFlyoutAction::RequestAutoLocation,
+        WeatherFlyoutAction::DisableAutoLocation,
         WeatherFlyoutAction::ConfirmLocationConsent,
         WeatherFlyoutAction::DismissLocationConsent,
     ];
@@ -2309,7 +2315,8 @@ fn render_overview_screen(
                 dd_tf,
             ));
         }
-        draw_flyout_city_dropdown(gfx, ctx, cache, w, pad, header_right, flyout, lang)?;
+        let auto_on = state.config.weather.auto_location && state.config.weather.location_consent_granted;
+        draw_flyout_city_dropdown(gfx, ctx, cache, w, pad, header_right, flyout, lang, auto_on)?;
         unsafe {
             ctx.SetTransform(&dd_tf);
             ctx.PopLayer();
@@ -2427,12 +2434,14 @@ fn draw_flyout_city_dropdown(
     header_right: f32,
     flyout: &mut WeatherFlyoutState,
     lang: Language,
+    auto_location_on: bool,
 ) -> Result<()> {
     let sug_count = flyout.city_suggestions.len().min(5);
     let row_h = 34.0;
     let locate_h = 34.0;
+    let err_h = if flyout.location_error.is_some() { 22.0 } else { 0.0 };
     let status_h = if sug_count == 0 && flyout.city_search_loading { 30.0 } else { 0.0 };
-    let dd_h = 6.0 + locate_h + sug_count as f32 * row_h + status_h;
+    let dd_h = 6.0 + locate_h + err_h + sug_count as f32 * row_h + status_h;
     let dd = D2D_RECT_F {
         left: pad,
         top: 46.0,
@@ -2460,10 +2469,15 @@ fn draw_flyout_city_dropdown(
         right: dd.right - 4.0,
         bottom: dd.top + 3.0 + locate_h,
     };
+    let turn_off_w = if auto_location_on { 68.0 } else { 0.0 };
+    let loc_click_r = D2D_RECT_F {
+        right: (loc_row.right - turn_off_w - if auto_location_on { 4.0 } else { 0.0 }).max(loc_row.left + 80.0),
+        ..loc_row
+    };
     if flyout.hovered_action == Some(WeatherFlyoutAction::RequestAutoLocation) {
         unsafe {
             ctx.FillRoundedRectangle(
-                &D2D1_ROUNDED_RECT { rect: loc_row, radiusX: 7.0, radiusY: 7.0 },
+                &D2D1_ROUNDED_RECT { rect: loc_click_r, radiusX: 7.0, radiusY: 7.0 },
                 &hov_b,
             );
         }
@@ -2478,6 +2492,8 @@ fn draw_flyout_city_dropdown(
     let s_fmt = gfx.create_text_format(9.5, DWRITE_FONT_WEIGHT_NORMAL)?;
     let loc_lbl = if flyout.locating {
         i18n::locating_status(lang)
+    } else if auto_location_on {
+        i18n::auto_location_on_label(lang)
     } else {
         i18n::btn_use_my_location(lang)
     };
@@ -2485,12 +2501,48 @@ fn draw_flyout_city_dropdown(
         ctx,
         loc_lbl,
         &n_fmt,
-        D2D_RECT_F { left: loc_row.left + 30.0, top: loc_row.top, right: loc_row.right - 8.0, bottom: loc_row.bottom },
+        D2D_RECT_F { left: loc_row.left + 30.0, top: loc_row.top, right: loc_click_r.right - 6.0, bottom: loc_row.bottom },
         &acc_b,
     );
-    flyout.hit_targets.push((loc_row, WeatherFlyoutAction::RequestAutoLocation));
+    if flyout.editing_city {
+        flyout.hit_targets.push((loc_click_r, WeatherFlyoutAction::RequestAutoLocation));
+    }
+
+    if auto_location_on {
+        let off_r = D2D_RECT_F {
+            left: loc_row.right - turn_off_w + 2.0,
+            top: loc_row.top + 5.0,
+            right: loc_row.right - 4.0,
+            bottom: loc_row.bottom - 5.0,
+        };
+        let off_hov = flyout.hovered_action == Some(WeatherFlyoutAction::DisableAutoLocation);
+        let off_bg = cache.borrow_mut().solid(
+            ctx,
+            if off_hov { rgba(1.0, 0.34, 0.30, 0.38) } else { rgba(1.0, 0.34, 0.30, 0.22) },
+        )?;
+        let off_fg = cache.borrow_mut().solid(ctx, rgba(1.0, 0.72, 0.70, 0.98))?;
+        let off_fmt = gfx.create_aligned_text_format(10.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER)?;
+        unsafe {
+            ctx.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: off_r, radiusX: 7.0, radiusY: 7.0 }, &off_bg);
+        }
+        draw_single_line(ctx, i18n::btn_turn_off(lang), &off_fmt, off_r, &off_fg);
+        if flyout.editing_city {
+            flyout.hit_targets.push((off_r, WeatherFlyoutAction::DisableAutoLocation));
+        }
+    }
 
     let mut cy = loc_row.bottom;
+    if let Some(ref err_msg) = flyout.location_error {
+        let err_b = cache.borrow_mut().solid(ctx, rgba(1.0, 0.56, 0.52, 0.95))?;
+        draw_single_line(
+            ctx,
+            err_msg,
+            &s_fmt,
+            D2D_RECT_F { left: dd.left + 12.0, top: cy, right: dd.right - 12.0, bottom: cy + err_h },
+            &err_b,
+        );
+        cy += err_h;
+    }
     if sug_count > 0 || flyout.city_search_loading {
         draw_divider(ctx, dd.left + 10.0, dd.right - 10.0, cy + 1.0, &div_b);
         cy += 2.0;
@@ -2561,7 +2613,13 @@ fn draw_flyout_location_prompt(
     flyout: &mut WeatherFlyoutState,
     lang: Language,
 ) -> Result<()> {
-    flyout.hit_targets.clear();
+    if flyout.show_location_prompt {
+        flyout.hit_targets.clear();
+        flyout.hit_targets.push((
+            D2D_RECT_F { left: 0.0, top: 0.0, right: w, bottom: h },
+            WeatherFlyoutAction::DismissLocationConsent,
+        ));
+    }
     let scrim = cache.borrow_mut().solid(ctx, rgba(0.0, 0.0, 0.0, 0.56))?;
     unsafe {
         ctx.FillRectangle(&D2D_RECT_F { left: 0.0, top: 0.0, right: w, bottom: h }, &scrim);
@@ -2630,8 +2688,11 @@ fn draw_flyout_location_prompt(
     }
     draw_single_line(ctx, i18n::btn_deny_location(lang), &bfmt, deny_r, &pri_b);
     draw_single_line(ctx, i18n::btn_allow_location(lang), &bfmt, allow_r, &pri_b);
-    flyout.hit_targets.push((deny_r, WeatherFlyoutAction::DismissLocationConsent));
-    flyout.hit_targets.push((allow_r, WeatherFlyoutAction::ConfirmLocationConsent));
+    if flyout.show_location_prompt {
+        flyout.hit_targets.push((modal, WeatherFlyoutAction::ConsumeModalBody));
+        flyout.hit_targets.push((deny_r, WeatherFlyoutAction::DismissLocationConsent));
+        flyout.hit_targets.push((allow_r, WeatherFlyoutAction::ConfirmLocationConsent));
+    }
     Ok(())
 }
 
