@@ -1,5 +1,5 @@
 use crate::platform::theme::ThemePalette;
-use crate::ui::ios_glass::album_art_radius;
+use crate::ui::fluent_surface::album_art_radius;
 use crate::ui::renderer::D2DCache;
 use crate::weather::types::WeatherCondition;
 use std::cell::RefCell;
@@ -147,49 +147,6 @@ pub fn create_round_stroke_style(ctx: &ID2D1DeviceContext) -> Option<ID2D1Stroke
     Some(style)
 }
 
-/// Builds a unified, smooth Fluent-style cloud silhouette path inside `[ox, oy, s]`.
-#[allow(dead_code)]
-fn create_fluent_cloud_path(
-    ctx: &ID2D1DeviceContext,
-    ox: f32,
-    oy: f32,
-    s: f32,
-) -> Option<ID2D1PathGeometry> {
-    let factory = unsafe { ctx.GetFactory().ok()? };
-    let path = unsafe { factory.CreatePathGeometry().ok()? };
-    let sink = unsafe { path.Open().ok()? };
-    let left_x = ox + s * 0.24;
-    let right_x = ox + s * 0.78;
-    let base_y = oy + s * 0.74;
-    unsafe {
-        sink.BeginFigure(
-            D2D_POINT_2F { x: left_x, y: base_y },
-            D2D1_FIGURE_BEGIN_FILLED,
-        );
-        // Left rounded lobe
-        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-            point1: D2D_POINT_2F { x: ox + s * 0.08, y: base_y },
-            point2: D2D_POINT_2F { x: ox + s * 0.07, y: oy + s * 0.44 },
-            point3: D2D_POINT_2F { x: ox + s * 0.26, y: oy + s * 0.43 },
-        });
-        // Upper main dome
-        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-            point1: D2D_POINT_2F { x: ox + s * 0.30, y: oy + s * 0.22 },
-            point2: D2D_POINT_2F { x: ox + s * 0.60, y: oy + s * 0.19 },
-            point3: D2D_POINT_2F { x: ox + s * 0.68, y: oy + s * 0.39 },
-        });
-        // Right rounded lobe down to base
-        sink.AddBezier(&D2D1_BEZIER_SEGMENT {
-            point1: D2D_POINT_2F { x: ox + s * 0.89, y: oy + s * 0.40 },
-            point2: D2D_POINT_2F { x: ox + s * 0.93, y: base_y },
-            point3: D2D_POINT_2F { x: right_x, y: base_y },
-        });
-        sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-        let _ = sink.Close();
-    }
-    Some(path)
-}
-
 /// Draws a true vector crescent moon using two opposing circular arcs (transparent-safe).
 fn draw_crescent_moon(
     ctx: &ID2D1DeviceContext,
@@ -303,16 +260,6 @@ fn draw_fluent_sun(
 }
 
 /// Draws a crisp Fluent UI System weather icon matching the given WMO-derived condition.
-#[allow(dead_code)]
-pub fn draw_weather_condition(
-    ctx: &ID2D1DeviceContext,
-    bounds: D2D_RECT_F,
-    condition: WeatherCondition,
-    palette: &ThemePalette,
-) {
-    draw_weather_condition_cached(ctx, None, bounds, condition, palette);
-}
-
 pub fn draw_weather_condition_cached(
     ctx: &ID2D1DeviceContext,
     cache: Option<&RefCell<D2DCache>>,
@@ -511,15 +458,6 @@ pub fn draw_weather_condition_cached(
 }
 
 /// Draws a rounded album-art placeholder square with clean Fluent beamed eighth-notes.
-#[allow(dead_code)]
-pub fn draw_music_art_placeholder(
-    ctx: &ID2D1DeviceContext,
-    bounds: D2D_RECT_F,
-    palette: &ThemePalette,
-) {
-    draw_music_art_placeholder_cached(ctx, None, bounds, palette);
-}
-
 pub fn draw_music_art_placeholder_cached(
     ctx: &ID2D1DeviceContext,
     cache: Option<&RefCell<D2DCache>>,
@@ -609,16 +547,6 @@ pub fn draw_music_art_placeholder_cached(
 }
 
 /// Draws a soft frosted scrim + pill-rounded pause bars over album art when Spotify is paused.
-#[allow(dead_code)]
-pub fn draw_paused_badge(ctx: &ID2D1DeviceContext, bounds: D2D_RECT_F) {
-    draw_paused_badge_alpha_cached(ctx, None, bounds, 1.0);
-}
-
-#[allow(dead_code)]
-pub fn draw_paused_badge_alpha(ctx: &ID2D1DeviceContext, bounds: D2D_RECT_F, alpha: f32) {
-    draw_paused_badge_alpha_cached(ctx, None, bounds, alpha);
-}
-
 pub fn draw_paused_badge_alpha_cached(
     ctx: &ID2D1DeviceContext,
     cache: Option<&RefCell<D2DCache>>,
@@ -694,11 +622,6 @@ pub fn draw_paused_badge_alpha_cached(
 }
 
 /// Draws a smooth rounded-corner Fluent play triangle.
-#[allow(dead_code)]
-pub fn draw_play_icon(ctx: &ID2D1DeviceContext, bounds: D2D_RECT_F, color: &D2D1_COLOR_F) {
-    draw_play_icon_cached(ctx, None, bounds, color);
-}
-
 pub fn draw_play_icon_cached(
     ctx: &ID2D1DeviceContext,
     cache: Option<&RefCell<D2DCache>>,
@@ -738,11 +661,6 @@ pub fn draw_play_icon_cached(
 }
 
 /// Draws two crisp pill-rounded Fluent pause bars.
-#[allow(dead_code)]
-pub fn draw_pause_icon(ctx: &ID2D1DeviceContext, bounds: D2D_RECT_F, color: &D2D1_COLOR_F) {
-    draw_pause_icon_cached(ctx, None, bounds, color);
-}
-
 pub fn draw_pause_icon_cached(
     ctx: &ID2D1DeviceContext,
     cache: Option<&RefCell<D2DCache>>,
@@ -790,11 +708,6 @@ pub fn draw_pause_icon_cached(
             &brush,
         );
     }
-}
-
-#[allow(dead_code)]
-pub fn draw_prev_icon(ctx: &ID2D1DeviceContext, bounds: D2D_RECT_F, color: &D2D1_COLOR_F) {
-    draw_prev_icon_cached(ctx, None, bounds, color);
 }
 
 pub fn draw_prev_icon_cached(
@@ -847,11 +760,6 @@ pub fn draw_prev_icon_cached(
             }
         }
     }
-}
-
-#[allow(dead_code)]
-pub fn draw_next_icon(ctx: &ID2D1DeviceContext, bounds: D2D_RECT_F, color: &D2D1_COLOR_F) {
-    draw_next_icon_cached(ctx, None, bounds, color);
 }
 
 pub fn draw_next_icon_cached(
@@ -907,11 +815,6 @@ pub fn draw_next_icon_cached(
 }
 
 /// Clean 3-line Fluent caption/lyrics icon.
-#[allow(dead_code)]
-pub fn draw_lyrics_icon(ctx: &ID2D1DeviceContext, bounds: D2D_RECT_F, color: &D2D1_COLOR_F) {
-    draw_lyrics_icon_cached(ctx, None, bounds, color);
-}
-
 pub fn draw_lyrics_icon_cached(
     ctx: &ID2D1DeviceContext,
     cache: Option<&RefCell<D2DCache>>,
@@ -951,76 +854,6 @@ pub fn draw_lyrics_icon_cached(
             style.as_ref(),
         );
     }
-}
-
-#[allow(dead_code)]
-pub fn draw_refresh_icon(ctx: &ID2D1DeviceContext, bounds: D2D_RECT_F, color: &D2D1_COLOR_F) {
-    draw_refresh_icon_cached(ctx, None, bounds, color);
-}
-
-#[allow(dead_code)]
-pub fn draw_refresh_icon_cached(
-    ctx: &ID2D1DeviceContext,
-    cache: Option<&RefCell<D2DCache>>,
-    bounds: D2D_RECT_F,
-    color: &D2D1_COLOR_F,
-) {
-    let w = bounds.right - bounds.left;
-    let h = bounds.bottom - bounds.top;
-    let s = w.min(h);
-    let cx = bounds.left + w * 0.5;
-    let cy = bounds.top + h * 0.5;
-    let r = s * 0.32;
-    let stroke = (s * 0.105).max(1.35);
-    let style = create_round_stroke_style(ctx);
-    let Some(brush) = get_solid(ctx, cache, color) else {
-        return;
-    };
-    let Ok(factory) = (unsafe { ctx.GetFactory() }) else {
-        return;
-    };
-    let Ok(path) = (unsafe { factory.CreatePathGeometry() }) else {
-        return;
-    };
-    let Ok(sink) = (unsafe { path.Open() }) else {
-        return;
-    };
-    unsafe {
-        let start = D2D_POINT_2F { x: cx + r * 0.72, y: cy - r * 0.68 };
-        let end = D2D_POINT_2F { x: cx + r * 0.06, y: cy - r };
-        sink.BeginFigure(start, D2D1_FIGURE_BEGIN_HOLLOW);
-        sink.AddArc(&D2D1_ARC_SEGMENT {
-            point: end,
-            size: D2D_SIZE_F { width: r, height: r },
-            rotationAngle: 0.0,
-            sweepDirection: D2D1_SWEEP_DIRECTION_CLOCKWISE,
-            arcSize: D2D1_ARC_SIZE_LARGE,
-        });
-        sink.EndFigure(D2D1_FIGURE_END_OPEN);
-        let _ = sink.Close();
-        ctx.DrawGeometry(&path, &brush, stroke, style.as_ref());
-
-        let tip = D2D_POINT_2F { x: start.x + s * 0.02, y: start.y + s * 0.03 };
-        ctx.DrawLine(
-            D2D_POINT_2F { x: tip.x - s * 0.20, y: tip.y - s * 0.01 },
-            tip,
-            &brush,
-            stroke,
-            style.as_ref(),
-        );
-        ctx.DrawLine(
-            D2D_POINT_2F { x: tip.x + s * 0.01, y: tip.y - s * 0.20 },
-            tip,
-            &brush,
-            stroke,
-            style.as_ref(),
-        );
-    }
-}
-
-#[allow(dead_code)]
-pub fn draw_search_icon(ctx: &ID2D1DeviceContext, bounds: D2D_RECT_F, color: &D2D1_COLOR_F) {
-    draw_search_icon_cached(ctx, None, bounds, color);
 }
 
 pub fn draw_search_icon_cached(
@@ -1063,11 +896,6 @@ pub fn draw_search_icon_cached(
 }
 
 /// Clean hollow-stroke Fluent location pin (transparent-safe — zero fake inner cutout).
-#[allow(dead_code)]
-pub fn draw_location_pin_icon(ctx: &ID2D1DeviceContext, bounds: D2D_RECT_F, color: &D2D1_COLOR_F) {
-    draw_location_pin_icon_cached(ctx, None, bounds, color);
-}
-
 pub fn draw_location_pin_icon_cached(
     ctx: &ID2D1DeviceContext,
     cache: Option<&RefCell<D2DCache>>,
@@ -1133,11 +961,6 @@ pub fn draw_location_pin_icon_cached(
 }
 
 /// Draws a crisp mini raindrop/water-droplet silhouette scaled to `bounds`.
-#[allow(dead_code)]
-pub fn draw_droplet_icon(ctx: &ID2D1DeviceContext, bounds: D2D_RECT_F, color: &D2D1_COLOR_F) {
-    draw_droplet_icon_cached(ctx, None, bounds, color);
-}
-
 pub fn draw_droplet_icon_cached(
     ctx: &ID2D1DeviceContext,
     cache: Option<&RefCell<D2DCache>>,
@@ -1194,11 +1017,6 @@ pub fn draw_droplet_icon_cached(
 }
 
 /// Crisp round-capped Fluent left chevron `<`.
-#[allow(dead_code)]
-pub fn draw_chevron_left(ctx: &ID2D1DeviceContext, cx: f32, cy: f32, color: &D2D1_COLOR_F) {
-    draw_chevron_left_cached(ctx, None, cx, cy, color);
-}
-
 pub fn draw_chevron_left_cached(
     ctx: &ID2D1DeviceContext,
     cache: Option<&RefCell<D2DCache>>,
@@ -1229,11 +1047,6 @@ pub fn draw_chevron_left_cached(
 }
 
 /// Crisp round-capped Fluent right chevron `>`.
-#[allow(dead_code)]
-pub fn draw_chevron_right(ctx: &ID2D1DeviceContext, cx: f32, cy: f32, color: &D2D1_COLOR_F) {
-    draw_chevron_right_cached(ctx, None, cx, cy, color);
-}
-
 pub fn draw_chevron_right_cached(
     ctx: &ID2D1DeviceContext,
     cache: Option<&RefCell<D2DCache>>,
@@ -1264,11 +1077,6 @@ pub fn draw_chevron_right_cached(
 }
 
 /// Crisp round-capped Fluent back arrow `←`.
-#[allow(dead_code)]
-pub fn draw_back_arrow(ctx: &ID2D1DeviceContext, cx: f32, cy: f32, color: &D2D1_COLOR_F) {
-    draw_back_arrow_cached(ctx, None, cx, cy, color);
-}
-
 pub fn draw_back_arrow_cached(
     ctx: &ID2D1DeviceContext,
     cache: Option<&RefCell<D2DCache>>,
@@ -1306,15 +1114,6 @@ pub fn draw_back_arrow_cached(
 }
 
 /// Clean Fluent shield + checkmark icon for Privacy & Location Security UI.
-#[allow(dead_code)]
-pub fn draw_fluent_shield_icon(
-    ctx: &ID2D1DeviceContext,
-    bounds: D2D_RECT_F,
-    color: &D2D1_COLOR_F,
-) {
-    draw_fluent_shield_icon_cached(ctx, None, bounds, color);
-}
-
 pub fn draw_fluent_shield_icon_cached(
     ctx: &ID2D1DeviceContext,
     cache: Option<&RefCell<D2DCache>>,
@@ -1379,15 +1178,6 @@ pub fn draw_fluent_shield_icon_cached(
 }
 
 /// Clean Fluent GPS / My Location crosshair target icon.
-#[allow(dead_code)]
-pub fn draw_fluent_locate_icon(
-    ctx: &ID2D1DeviceContext,
-    bounds: D2D_RECT_F,
-    color: &D2D1_COLOR_F,
-) {
-    draw_fluent_locate_icon_cached(ctx, None, bounds, color);
-}
-
 pub fn draw_fluent_locate_icon_cached(
     ctx: &ID2D1DeviceContext,
     cache: Option<&RefCell<D2DCache>>,
@@ -1439,11 +1229,6 @@ pub fn draw_fluent_locate_icon_cached(
 
 // --- Minimal Monochrome Fluent Weather Metric Icons (12-14px) ---
 
-#[allow(dead_code)]
-pub fn draw_wind_icon(ctx: &ID2D1DeviceContext, bounds: D2D_RECT_F, color: &D2D1_COLOR_F) {
-    draw_wind_icon_cached(ctx, None, bounds, color);
-}
-
 pub fn draw_wind_icon_cached(
     ctx: &ID2D1DeviceContext,
     cache: Option<&RefCell<D2DCache>>,
@@ -1483,11 +1268,6 @@ pub fn draw_wind_icon_cached(
             style.as_ref(),
         );
     }
-}
-
-#[allow(dead_code)]
-pub fn draw_aqi_icon(ctx: &ID2D1DeviceContext, bounds: D2D_RECT_F, color: &D2D1_COLOR_F) {
-    draw_aqi_icon_cached(ctx, None, bounds, color);
 }
 
 pub fn draw_aqi_icon_cached(
@@ -1539,11 +1319,6 @@ pub fn draw_aqi_icon_cached(
             }
         }
     }
-}
-
-#[allow(dead_code)]
-pub fn draw_sun_horizon_icon(ctx: &ID2D1DeviceContext, bounds: D2D_RECT_F, color: &D2D1_COLOR_F) {
-    draw_sun_horizon_icon_cached(ctx, None, bounds, color);
 }
 
 pub fn draw_sun_horizon_icon_cached(
@@ -1601,11 +1376,6 @@ pub fn draw_sun_horizon_icon_cached(
     }
 }
 
-#[allow(dead_code)]
-pub fn draw_uv_icon(ctx: &ID2D1DeviceContext, bounds: D2D_RECT_F, color: &D2D1_COLOR_F) {
-    draw_uv_icon_cached(ctx, None, bounds, color);
-}
-
 pub fn draw_uv_icon_cached(
     ctx: &ID2D1DeviceContext,
     cache: Option<&RefCell<D2DCache>>,
@@ -1646,11 +1416,6 @@ pub fn draw_uv_icon_cached(
             );
         }
     }
-}
-
-#[allow(dead_code)]
-pub fn draw_pressure_icon(ctx: &ID2D1DeviceContext, bounds: D2D_RECT_F, color: &D2D1_COLOR_F) {
-    draw_pressure_icon_cached(ctx, None, bounds, color);
 }
 
 pub fn draw_pressure_icon_cached(

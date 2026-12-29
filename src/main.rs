@@ -23,24 +23,19 @@ use crate::media::smtc::{spawn_smtc_watcher, MediaServiceHandle, MediaTrackState
 use crate::media::timeline::{now_winrt_ticks, process_exe_hint_from_aumid, PlaybackStatus};
 use crate::platform::diag;
 use crate::platform::flyout::{
-    apply_flyout_backdrop, compute_flyout_rect, create_flyout_window, expand_flyout_window_rect,
-    hide_flyout_window, preposition_hidden_flyout, register_flyout_class, show_flyout_window,
-    FLYOUT_SHADOW_PAD_DIP, MUSIC_FLYOUT_H_DIP, MUSIC_FLYOUT_W_DIP, WEATHER_FLYOUT_H_DIP,
-    WEATHER_FLYOUT_W_DIP,
+    apply_flyout_backdrop, compute_flyout_rect, compute_flyout_rect_left, create_flyout_window,
+    expand_flyout_window_rect, hide_flyout_window, preposition_hidden_flyout, register_flyout_class,
+    show_flyout_window, FLYOUT_CORNER_RADIUS, FLYOUT_SHADOW_PAD_DIP, MUSIC_FLYOUT_CORNER_RADIUS,
+    MUSIC_FLYOUT_H_DIP, MUSIC_FLYOUT_W_DIP, WEATHER_FLYOUT_H_DIP, WEATHER_FLYOUT_W_DIP,
 };
 use crate::platform::hooks::{
     refresh_taskbar_pid, WinEventGuard, WM_APP_DEBOUNCE_REFRESH, WM_APP_FOREGROUND_CHANGED,
     WM_APP_ZORDER_CHECK,
 };
+use crate::platform::settings_host::SettingsHost;
 use crate::platform::settings_ipc::{
     apply_config_patch, theme_as_str, LivePreviewSnapshot, SettingsIpcCommand,
     SettingsServerMessage, SettingsStatePayload,
-};
-use crate::platform::settings_webview::SettingsWebViewHost;
-use crate::platform::settings_win::{
-    apply_settings_titlebar_theme, create_settings_window, destroy_settings_window,
-    focus_settings_window, get_client_size, paint_settings_bg, register_settings_class,
-    set_settings_window_title, SETTINGS_CLASS_NAME, SETTINGS_MIN_H_DIP, SETTINGS_MIN_W_DIP,
 };
 use crate::platform::startup::{is_startup_enabled, set_startup_enabled};
 use crate::platform::taskbar::{
@@ -64,7 +59,7 @@ use crate::platform::window::{
     CMD_OPEN_CONFIG, CMD_OPEN_SETTINGS, CMD_QUIT, CMD_REFRESH_LAYOUT, CMD_RELOAD_CONFIG,
     CMD_TOGGLE_MOVE_MODE, CMD_TOGGLE_STARTUP, HOST_CLASS_NAME,
 };
-use crate::ui::animation::{FlyoutAnimation, LyricLineTransition, SpringConfig, SpringValue};
+use crate::ui::animation::{LyricLineTransition, SpringConfig, SpringValue};
 use crate::ui::color_extract::{
     color_to_css_rgba, DynamicMusicPalette, DynamicWeatherPalette, MusicPaletteTransition,
     WeatherPaletteTransition,
@@ -75,7 +70,6 @@ use crate::ui::music_flyout::{
 };
 use crate::ui::renderer::{GraphicsContext, WidgetSurface};
 use crate::ui::taskbar_view::{render_widget_opt, ActiveTaskbarLyric, TaskbarWidgetMotion};
-use crate::ui::weather_bg::{decode_weather_scene_cpu, DecodedWeatherScene, WeatherSceneCache};
 use crate::ui::weather_flyout::{
     render_weather_flyout_opt, WeatherFlyoutAction, WeatherFlyoutState, WeatherScreen,
 };
@@ -94,7 +88,7 @@ use windows::Win32::Foundation::{
     CloseHandle, GetLastError, ERROR_ALREADY_EXISTS, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
 };
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
-use windows::Win32::Graphics::Gdi::{ScreenToClient, ValidateRect, HDC};
+use windows::Win32::Graphics::Gdi::{ScreenToClient, ValidateRect};
 use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED};
 use windows::Win32::System::LibraryLoader::SetDllDirectoryW;
 use windows::Win32::System::Threading::CreateMutexW;
@@ -106,15 +100,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
 use windows::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
 use windows::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, ChangeWindowMessageFilterEx, DefWindowProcW, DestroyWindow,
-    DispatchMessageW, FindWindowW, GetCursorPos, GetForegroundWindow, GetMessageW,
-    GetWindowThreadProcessId, IsWindowVisible, KillTimer, LoadCursorW, MessageBoxW, PostMessageW,
-    PostQuitMessage, SetCursor, SetTimer, TranslateMessage, ASFW_ANY, IDC_ARROW, IDC_HAND,
-    IDC_SIZEALL, IDC_SIZEWE, MA_NOACTIVATE, MB_ICONERROR, MB_OK, MINMAXINFO, MSG, MSGFLT_ALLOW,
-    PBT_APMRESUMEAUTOMATIC, PBT_APMRESUMESUSPEND, WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED,
-    WM_CHAR, WM_CLOSE, WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND,
-    WM_GETMINMAXINFO, WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE,
-    WM_MOUSEWHEEL, WM_PAINT, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE,
-    WM_SIZE, WM_TIMER, WM_WINDOWPOSCHANGING,
+    DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW,
+    GetWindowThreadProcessId, KillTimer, LoadCursorW, MessageBoxW, PostMessageW, PostQuitMessage,
+    SetCursor, SetTimer, TranslateMessage, ASFW_ANY, HTCLIENT, IDC_ARROW, IDC_HAND, IDC_SIZEALL,
+    IDC_SIZEWE, MA_NOACTIVATE, MB_ICONERROR, MB_OK, MSG, MSGFLT_ALLOW, PBT_APMRESUMEAUTOMATIC,
+    PBT_APMRESUMESUSPEND, WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR,
+    WM_DESTROY, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ERASEBKGND, WM_KEYDOWN, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCCALCSIZE, WM_NCHITTEST,
+    WM_PAINT, WM_POWERBROADCAST, WM_RBUTTONUP, WM_SETCURSOR, WM_SETTINGCHANGE, WM_TIMER,
+    WM_WINDOWPOSCHANGING,
 };
 
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -131,7 +125,7 @@ const WM_APP_LOCATION_DETECTED: u32 = 0x8000 + 32;
 const WM_APP_ACTIVATE_SETTINGS: u32 = 0x8000 + 35;
 const WM_APP_QUIT_CLEAN: u32 = 0x8000 + 36;
 const WM_APP_SETTINGS_IPC: u32 = 0x8000 + 37;
-const WM_APP_WEATHER_SCENE_READY: u32 = 0x8000 + 38;
+const WM_APP_SETTINGS_CLOSED: u32 = 0x8000 + 38;
 const WM_APP_UPDATE_STATE: u32 = 0x8000 + 39;
 const TIMER_DEBOUNCE_REFRESH: usize = 1;
 const TIMER_SMOKE_EXIT: usize = 2;
@@ -143,8 +137,6 @@ const TIMER_BENCH_STEP: usize = 10;
 const TIMER_FLYOUT_HIDE_WEATHER: usize = 12;
 const TIMER_FLYOUT_HIDE_MUSIC: usize = 13;
 const TIMER_OPEN_SETTINGS_INIT: usize = 14;
-const TIMER_SETTINGS_SHOW_FALLBACK: usize = 15;
-const TIMER_SETTINGS_BOUNDS_NUDGE: usize = 16;
 
 #[derive(Debug, Clone, Copy)]
 struct EditDragState {
@@ -212,7 +204,6 @@ static PENDING_ARTWORK: OnceLock<Mutex<Option<Arc<DecodedArtwork>>>> = OnceLock:
 static PENDING_CITY_SUGGESTIONS: OnceLock<Mutex<Option<(CitySearchTarget, String, Vec<CitySuggestion>)>>> = OnceLock::new();
 static PENDING_DETECTED_LOCATION: OnceLock<Mutex<Option<Result<DetectedLocation, String>>>> = OnceLock::new();
 static PENDING_SETTINGS_IPC: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
-static PENDING_WEATHER_SCENE: OnceLock<Mutex<Option<DecodedWeatherScene>>> = OnceLock::new();
 static PENDING_UPDATE_STATE: OnceLock<Mutex<Option<UpdateState>>> = OnceLock::new();
 static VSYNC_TICK_PENDING: OnceLock<Arc<AtomicBool>> = OnceLock::new();
 static TASKBAR_CREATED_MSG: AtomicU32 = AtomicU32::new(0);
@@ -247,14 +238,15 @@ struct UiRuntime {
     music_flyout_surface: WidgetSurface,
     music_flyout_backdrop: bool,
     weather_flyout_backdrop: bool,
-    settings_host: Option<SettingsWebViewHost>,
+    weather_dwm_acrylic: bool,
+    music_dwm_acrylic: bool,
+    settings_host: Option<SettingsHost>,
     settings_locating: bool,
     settings_location_error: Option<String>,
     settings_city_suggestions: Vec<CitySuggestion>,
     settings_city_search_loading: bool,
     music_flyout_state: MusicFlyoutState,
     weather_flyout_state: WeatherFlyoutState,
-    weather_scene_cache: WeatherSceneCache,
     tray_icon: Option<TrayIcon>,
     vsync: VsyncPacer,
     vsync_running: bool,
@@ -267,8 +259,8 @@ struct UiRuntime {
     last_snapshot: Option<TaskbarSnapshot>,
     edit_drag: Option<EditDragState>,
     pending_initial_settings: bool,
-    weather_flyout_anim: FlyoutAnimation,
-    music_flyout_anim: FlyoutAnimation,
+    weather_opens_above: bool,
+    music_opens_above: bool,
     weather_motion: TaskbarWidgetMotion,
     music_motion: TaskbarWidgetMotion,
     active_flyout: Option<WidgetKind>,
@@ -295,8 +287,6 @@ struct UiRuntime {
     weather_service: WeatherServiceHandle,
     lyrics_service: LyricsServiceHandle,
     artwork_service: ArtworkServiceHandle,
-    tokio_handle: tokio::runtime::Handle,
-    pending_scene_condition: Option<WeatherCondition>,
     debounce_active: bool,
     lyrics_timer_active: bool,
     lyrics_tick_fast: bool,
@@ -311,8 +301,6 @@ struct UiRuntime {
     last_settings_sync_json: String,
     last_settings_sync_at: Option<Instant>,
     settings_sync_pending: bool,
-    #[allow(dead_code)]
-    zorder_settle_pending: bool,
     last_zorder_fix: Option<Instant>,
     zorder_backoff: bool,
     last_lyrics_lookup_key: String,
@@ -387,20 +375,8 @@ fn signal_existing_instance_to_open_settings() -> bool {
     }
 
     // Keep secondary alive briefly so Windows foreground-activation grant remains valid
-    // until SettingsWindow appears and takes focus.
-    let deadline = Instant::now() + Duration::from_millis(600);
-    while Instant::now() < deadline {
-        if let Ok(sw) = unsafe { FindWindowW(SETTINGS_CLASS_NAME, PCWSTR::null()) } {
-            if !sw.0.is_null()
-                && unsafe { IsWindowVisible(sw).as_bool() }
-                && unsafe { GetForegroundWindow() == sw }
-            {
-                diag::log_startup("secondary instance: confirmed SettingsWindow visible & foreground");
-                return true;
-            }
-        }
-        std::thread::sleep(Duration::from_millis(40));
-    }
+    // until the companion Settings window appears and takes focus.
+    std::thread::sleep(Duration::from_millis(180));
     true
 }
 
@@ -414,7 +390,7 @@ fn run() -> Result<()> {
         .with_target(false)
         .init();
 
-    // Ensure WebView2Loader.dll beside our exe is always discoverable regardless of CWD.
+    // Keep DLL search rooted at the exe directory regardless of CWD.
     let exe_path = std::env::current_exe().ok();
     let exe_dir = exe_path.as_ref().and_then(|p| p.parent().map(|d| d.to_path_buf()));
     if let Some(dir) = exe_dir.as_ref() {
@@ -427,21 +403,11 @@ fn run() -> Result<()> {
             let _ = SetDllDirectoryW(PCWSTR(wide.as_ptr()));
         }
     }
-    let wv2_info = exe_dir
-        .as_ref()
-        .map(|d| {
-            let p = d.join("WebView2Loader.dll");
-            match std::fs::metadata(&p) {
-                Ok(m) => format!("present ({} bytes)", m.len()),
-                Err(e) => format!("MISSING ({e})"),
-            }
-        })
-        .unwrap_or_else(|| "unknown".to_string());
     let cwd = std::env::current_dir()
         .map(|p| p.display().to_string())
         .unwrap_or_else(|_| "<err>".to_string());
     diag::log_startup(&format!(
-        "start args={args:?} exe={exe_path:?} cwd=\"{cwd}\" WebView2Loader.dll={wv2_info}"
+        "start args={args:?} exe={exe_path:?} cwd=\"{cwd}\""
     ));
 
     // Set explicit AppUserModelID matching the Start Menu shortcut so Taskbar/Search group cleanly.
@@ -512,7 +478,6 @@ fn run() -> Result<()> {
     PENDING_CITY_SUGGESTIONS.get_or_init(|| Mutex::new(None));
     PENDING_DETECTED_LOCATION.get_or_init(|| Mutex::new(None));
     PENDING_SETTINGS_IPC.get_or_init(|| Mutex::new(Vec::new()));
-    PENDING_WEATHER_SCENE.get_or_init(|| Mutex::new(None));
     PENDING_UPDATE_STATE.get_or_init(|| Mutex::new(None));
 
     let tokio_rt = tokio::runtime::Builder::new_multi_thread()
@@ -524,7 +489,6 @@ fn run() -> Result<()> {
     register_host_class(Some(widget_wnd_proc)).context("register_host_class")?;
     register_widget_class(Some(widget_wnd_proc)).context("register_widget_class")?;
     register_flyout_class(Some(flyout_wnd_proc)).context("register_flyout_class")?;
-    register_settings_class(Some(settings_wnd_proc)).context("register_settings_class")?;
 
     let host_hwnd = create_host_window().context("create_host_window")?;
     HOST_HWND_RAW.store(host_hwnd.0 as isize, Ordering::SeqCst);
@@ -548,16 +512,18 @@ fn run() -> Result<()> {
         w!("Catget - Weather Flyout"),
         weather_init_w,
         weather_init_h,
+        host_hwnd,
     )
     .context("create_flyout_window(Weather)")?;
     let music_flyout_hwnd = create_flyout_window(
         w!("Catget - Music Flyout"),
         music_init_w,
         music_init_h,
+        host_hwnd,
     )
     .context("create_flyout_window(Music)")?;
-    let _ = apply_flyout_backdrop(weather_flyout_hwnd, theme);
-    let _ = apply_flyout_backdrop(music_flyout_hwnd, theme);
+    let weather_dwm_acrylic = apply_flyout_backdrop(weather_flyout_hwnd, theme);
+    let music_dwm_acrylic = apply_flyout_backdrop(music_flyout_hwnd, theme);
     let tray_icon = match TrayIcon::new(host_hwnd) {
         Ok(t) => Some(t),
         Err(e) => {
@@ -576,28 +542,50 @@ fn run() -> Result<()> {
         .context("WidgetSurface::new(Weather)")?;
     let music_surface = WidgetSurface::new(&gfx, music_hwnd, 260, 40, 96)
         .context("WidgetSurface::new(Music)")?;
-    let weather_flyout_surface = WidgetSurface::new_frosted(
-        &gfx,
-        weather_flyout_hwnd,
-        weather_init_w as u32,
-        weather_init_h as u32,
-        96,
-        FLYOUT_SHADOW_PAD_DIP,
-        crate::platform::flyout::FLYOUT_CORNER_RADIUS,
-    )
-    .context("WidgetSurface::new_frosted(WeatherFlyout)")?;
-    let music_flyout_surface = WidgetSurface::new_frosted(
-        &gfx,
-        music_flyout_hwnd,
-        music_init_w as u32,
-        music_init_h as u32,
-        96,
-        FLYOUT_SHADOW_PAD_DIP,
-        crate::platform::flyout::FLYOUT_CORNER_RADIUS,
-    )
-    .context("WidgetSurface::new_frosted(MusicFlyout)")?;
-    let weather_flyout_backdrop = weather_flyout_surface.has_live_frost();
-    let music_flyout_backdrop = music_flyout_surface.has_live_frost();
+    let weather_flyout_surface = if weather_dwm_acrylic {
+        WidgetSurface::new(
+            &gfx,
+            weather_flyout_hwnd,
+            weather_init_w as u32,
+            weather_init_h as u32,
+            96,
+        )
+        .context("WidgetSurface::new(WeatherFlyout)")?
+    } else {
+        WidgetSurface::new_frosted(
+            &gfx,
+            weather_flyout_hwnd,
+            weather_init_w as u32,
+            weather_init_h as u32,
+            96,
+            FLYOUT_SHADOW_PAD_DIP,
+            FLYOUT_CORNER_RADIUS,
+        )
+        .context("WidgetSurface::new_frosted(WeatherFlyout)")?
+    };
+    let music_flyout_surface = if music_dwm_acrylic {
+        WidgetSurface::new(
+            &gfx,
+            music_flyout_hwnd,
+            music_init_w as u32,
+            music_init_h as u32,
+            96,
+        )
+        .context("WidgetSurface::new(MusicFlyout)")?
+    } else {
+        WidgetSurface::new_frosted(
+            &gfx,
+            music_flyout_hwnd,
+            music_init_w as u32,
+            music_init_h as u32,
+            96,
+            FLYOUT_SHADOW_PAD_DIP,
+            MUSIC_FLYOUT_CORNER_RADIUS,
+        )
+        .context("WidgetSurface::new_frosted(MusicFlyout)")?
+    };
+    let weather_flyout_backdrop = weather_dwm_acrylic || weather_flyout_surface.has_live_frost();
+    let music_flyout_backdrop = music_dwm_acrylic || music_flyout_surface.has_live_frost();
     info!(
         initial_tb_found = initial_tb.is_some(),
         weather_flyout_backdrop,
@@ -796,6 +784,8 @@ fn run() -> Result<()> {
             music_flyout_surface,
             music_flyout_backdrop,
             weather_flyout_backdrop,
+            weather_dwm_acrylic,
+            music_dwm_acrylic,
             settings_host: None,
             settings_locating: false,
             settings_location_error: None,
@@ -803,7 +793,6 @@ fn run() -> Result<()> {
             settings_city_search_loading: false,
             music_flyout_state: MusicFlyoutState::default(),
             weather_flyout_state: WeatherFlyoutState::default(),
-            weather_scene_cache: WeatherSceneCache::default(),
             tray_icon,
             vsync,
             vsync_running: false,
@@ -816,8 +805,8 @@ fn run() -> Result<()> {
             last_snapshot: None,
             edit_drag: None,
             pending_initial_settings: interactive_launch,
-            weather_flyout_anim: FlyoutAnimation::default(),
-            music_flyout_anim: FlyoutAnimation::default(),
+            weather_opens_above: true,
+            music_opens_above: true,
             weather_motion: TaskbarWidgetMotion::default(),
             music_motion: TaskbarWidgetMotion::default(),
             active_flyout: None,
@@ -849,8 +838,6 @@ fn run() -> Result<()> {
             weather_service,
             lyrics_service,
             artwork_service,
-            tokio_handle: tokio_rt.handle().clone(),
-            pending_scene_condition: None,
             debounce_active: false,
             lyrics_timer_active: false,
             lyrics_tick_fast: false,
@@ -865,7 +852,6 @@ fn run() -> Result<()> {
             last_settings_sync_json: String::new(),
             last_settings_sync_at: None,
             settings_sync_pending: false,
-            zorder_settle_pending: false,
             last_zorder_fix: None,
             zorder_backoff: false,
             last_lyrics_lookup_key: String::new(),
@@ -1266,35 +1252,6 @@ fn sync_autohide_timer(rt: &mut UiRuntime) {
     }
 }
 
-#[allow(dead_code)]
-fn request_weather_scene_decode(rt: &mut UiRuntime, condition: WeatherCondition) {
-    if rt.weather_scene_cache.has_scene(condition)
-        || rt.pending_scene_condition == Some(condition)
-    {
-        return;
-    }
-    rt.pending_scene_condition = Some(condition);
-    let notify_hwnd = rt.host_hwnd.0 as isize;
-    rt.tokio_handle.spawn_blocking(move || match decode_weather_scene_cpu(condition) {
-        Ok(decoded) => {
-            if let Some(slot) = PENDING_WEATHER_SCENE.get() {
-                if let Ok(mut g) = slot.lock() {
-                    *g = Some(decoded);
-                }
-            }
-            unsafe {
-                let _ = PostMessageW(
-                    HWND(notify_hwnd as *mut _),
-                    WM_APP_WEATHER_SCENE_READY,
-                    WPARAM(0),
-                    LPARAM(0),
-                );
-            }
-        }
-        Err(e) => warn!("Async weather scene decode failed for {condition:?}: {e:#}"),
-    });
-}
-
 fn rerender_flyout(rt: &mut UiRuntime, kind: WidgetKind) {
     rerender_flyout_dt_opt(rt, kind, 0.0, true);
 }
@@ -1340,7 +1297,6 @@ fn rerender_flyout_dt_opt(rt: &mut UiRuntime, kind: WidgetKind, dt_secs: f32, co
                 &rt.weather_flyout_surface,
                 &rt.state,
                 &mut rt.weather_flyout_state,
-                &mut rt.weather_scene_cache,
                 rt.weather_flyout_backdrop,
                 anim_secs,
                 dt_secs,
@@ -1365,7 +1321,7 @@ fn flyout_rect_for(rt: &UiRuntime, kind: WidgetKind) -> Rect {
         },
     };
     match kind {
-        WidgetKind::Weather => compute_flyout_rect(
+        WidgetKind::Weather => compute_flyout_rect_left(
             anchor,
             monitor_rect,
             WEATHER_FLYOUT_W_DIP,
@@ -1413,7 +1369,7 @@ fn close_active_flyout_instant(rt: &mut UiRuntime, record_debounce: bool) {
                 let (px, py) = flyout_pivot_px(
                     &rt.music_flyout_surface,
                     rt.state.layout.music.dpi,
-                    rt.music_flyout_anim.opens_above,
+                    rt.music_opens_above,
                 );
                 let _ = rt.music_flyout_surface.set_compositor_transform(
                     &rt.gfx.dcomp_device,
@@ -1423,7 +1379,6 @@ fn close_active_flyout_instant(rt: &mut UiRuntime, record_debounce: bool) {
                     py,
                     0.0,
                 );
-                rt.music_flyout_anim.snap_hidden();
             }
             WidgetKind::Weather => {
                 rt.weather_flyout_state.reset_to_overview();
@@ -1432,7 +1387,7 @@ fn close_active_flyout_instant(rt: &mut UiRuntime, record_debounce: bool) {
                 let (px, py) = flyout_pivot_px(
                     &rt.weather_flyout_surface,
                     rt.state.layout.weather.dpi,
-                    rt.weather_flyout_anim.opens_above,
+                    rt.weather_opens_above,
                 );
                 let _ = rt.weather_flyout_surface.set_compositor_transform(
                     &rt.gfx.dcomp_device,
@@ -1442,7 +1397,6 @@ fn close_active_flyout_instant(rt: &mut UiRuntime, record_debounce: bool) {
                     py,
                     0.0,
                 );
-                rt.weather_flyout_anim.snap_hidden();
             }
         }
     };
@@ -1471,6 +1425,15 @@ fn close_active_flyout(rt: &mut UiRuntime, record_debounce: bool) {
         close_active_flyout_instant(rt, record_debounce);
         return;
     }
+    let dwm_acrylic = match rt.active_flyout {
+        Some(WidgetKind::Weather) => rt.weather_dwm_acrylic,
+        Some(WidgetKind::Music) => rt.music_dwm_acrylic,
+        None => false,
+    };
+    if dwm_acrylic {
+        close_active_flyout_instant(rt, record_debounce);
+        return;
+    }
     if let Some(kind) = rt.active_flyout.take() {
         let now = Instant::now();
         let closed_rect = flyout_rect_for(rt, kind);
@@ -1483,7 +1446,7 @@ fn close_active_flyout(rt: &mut UiRuntime, record_debounce: bool) {
                 rt.music_flyout_state.hover_bar_frac = None;
                 (
                     rt.state.layout.music.dpi.max(96),
-                    rt.music_flyout_anim.opens_above,
+                    rt.music_opens_above,
                     TIMER_FLYOUT_HIDE_MUSIC,
                 )
             }
@@ -1494,7 +1457,7 @@ fn close_active_flyout(rt: &mut UiRuntime, record_debounce: bool) {
                 rt.weather_flyout_state.dragging_hourly = None;
                 (
                     rt.state.layout.weather.dpi.max(96),
-                    rt.weather_flyout_anim.opens_above,
+                    rt.weather_opens_above,
                     TIMER_FLYOUT_HIDE_WEATHER,
                 )
             }
@@ -1609,22 +1572,7 @@ fn reset_bench_caches(rt: &UiRuntime) {
 
 fn open_flyout(rt: &mut UiRuntime, kind: WidgetKind) {
     let t_total = Instant::now();
-    let prev_open = rt.active_flyout.filter(|&p| p != kind);
-    if prev_open.is_none() {
-        close_active_flyout_instant(rt, false);
-    } else if let Some(prev_kind) = prev_open {
-        // Cancel any stale hide timer on the outgoing flyout before starting cross-morph.
-        unsafe {
-            match prev_kind {
-                WidgetKind::Weather => {
-                    let _ = KillTimer(rt.host_hwnd, TIMER_FLYOUT_HIDE_WEATHER);
-                }
-                WidgetKind::Music => {
-                    let _ = KillTimer(rt.host_hwnd, TIMER_FLYOUT_HIDE_MUSIC);
-                }
-            }
-        }
-    }
+    close_active_flyout_instant(rt, false);
 
     let (hwnd, anchor, monitor_rect, dpi, w_dip, h_dip) = match rt.active_flyout_monitor.and_then(|i| rt.secondary_widgets.get(i)) {
         Some(sec) => match kind {
@@ -1664,12 +1612,13 @@ fn open_flyout(rt: &mut UiRuntime, kind: WidgetKind) {
             ),
         },
     };
-
-    let flyout_rect = compute_flyout_rect(anchor, monitor_rect, w_dip, h_dip, dpi);
+    let flyout_rect = match kind {
+        WidgetKind::Weather => compute_flyout_rect_left(anchor, monitor_rect, w_dip, h_dip, dpi),
+        WidgetKind::Music => compute_flyout_rect(anchor, monitor_rect, w_dip, h_dip, dpi),
+    };
     let win_rect = expand_flyout_window_rect(flyout_rect, dpi);
     let opens_above = flyout_rect.bottom <= anchor.top;
     let scale_dpi = dpi as f32 / 96.0;
-    let dir = if opens_above { 1.0 } else { -1.0 };
 
     unsafe {
         match kind {
@@ -1687,7 +1636,8 @@ fn open_flyout(rt: &mut UiRuntime, kind: WidgetKind) {
     match kind {
         WidgetKind::Weather => {
             rt.weather_fx_started = now;
-            rt.weather_flyout_anim.opens_above = opens_above;
+            rt.weather_opens_above = opens_above;
+            rt.weather_flyout_state.opens_above = opens_above;
             if let Err(e) = rt.weather_flyout_surface.resize(
                 win_rect.width().max(1) as u32,
                 win_rect.height().max(1) as u32,
@@ -1697,7 +1647,7 @@ fn open_flyout(rt: &mut UiRuntime, kind: WidgetKind) {
             }
         }
         WidgetKind::Music => {
-            rt.music_flyout_anim.opens_above = opens_above;
+            rt.music_opens_above = opens_above;
             if let Err(e) = rt.music_flyout_surface.resize(
                 win_rect.width().max(1) as u32,
                 win_rect.height().max(1) as u32,
@@ -1714,17 +1664,20 @@ fn open_flyout(rt: &mut UiRuntime, kind: WidgetKind) {
         WidgetKind::Music => flyout_pivot_px(&rt.music_flyout_surface, dpi, opens_above),
     };
 
+    preposition_hidden_flyout(hwnd, win_rect);
+
     let t_render = Instant::now();
     rt.active_flyout = Some(kind);
     rerender_flyout_dt_opt(rt, kind, 0.0, false);
     let render_ms = t_render.elapsed().as_secs_f64() * 1000.0;
 
     let t_show = Instant::now();
+    let surface = match kind {
+        WidgetKind::Weather => &rt.weather_flyout_surface,
+        WidgetKind::Music => &rt.music_flyout_surface,
+    };
+    let dir = if opens_above { 1.0 } else { -1.0 };
     if rt.state.smoke_test {
-        let surface = match kind {
-            WidgetKind::Weather => &rt.weather_flyout_surface,
-            WidgetKind::Music => &rt.music_flyout_surface,
-        };
         let _ = surface.set_compositor_transform(
             &rt.gfx.dcomp_device,
             1.0,
@@ -1733,106 +1686,24 @@ fn open_flyout(rt: &mut UiRuntime, kind: WidgetKind) {
             pivot_y,
             0.0,
         );
-        let _ = rt.gfx.commit_dcomp();
-        show_flyout_window(hwnd, win_rect);
-    } else if let Some(prev_kind) = prev_open {
-        // Dynamic Island cross-morph directly inside dwm.exe (single batched Commit).
-        let prev_rect = flyout_rect_for(rt, prev_kind);
-        let prev_cx = prev_rect.left + prev_rect.width() / 2;
-        let next_cx = flyout_rect.left + flyout_rect.width() / 2;
-        let morph_dx_sign = if next_cx >= prev_cx { 1.0 } else { -1.0 };
-
-        let (prev_dpi, prev_opens_above, prev_timer_id, prev_surface) = match prev_kind {
-            WidgetKind::Weather => (
-                rt.state.layout.weather.dpi.max(96),
-                rt.weather_flyout_anim.opens_above,
-                TIMER_FLYOUT_HIDE_WEATHER,
-                &rt.weather_flyout_surface,
-            ),
-            WidgetKind::Music => (
-                rt.state.layout.music.dpi.max(96),
-                rt.music_flyout_anim.opens_above,
-                TIMER_FLYOUT_HIDE_MUSIC,
-                &rt.music_flyout_surface,
-            ),
-        };
-        let prev_scale_dpi = prev_dpi as f32 / 96.0;
-        let prev_dir = if prev_opens_above { 1.0 } else { -1.0 };
-        let (prev_px, prev_py) = flyout_pivot_px(prev_surface, prev_dpi, prev_opens_above);
-
-        // Set morphing_out BEFORE show_flyout_window so synchronous WM_ACTIVATE(WA_INACTIVE)
-        // on the outgoing HWND won't abort the cross-morph.
-        rt.morphing_out = Some(prev_kind);
-        let _ = prev_surface.animate_compositor_morph_opt(
-            &rt.gfx.dcomp_device,
-            1.0,
-            0.0,
-            1.0,
-            0.88,
-            1.0,
-            0.92,
-            prev_px,
-            prev_py,
-            0.0,
-            morph_dx_sign * 22.0 * prev_scale_dpi,
-            0.0,
-            8.0 * prev_scale_dpi * prev_dir,
-            SpringConfig::snappy(),
-            0.14,
-            0.24,
-            false,
-        );
-        unsafe {
-            let _ = SetTimer(rt.host_hwnd, prev_timer_id, 240, None);
-        }
-
-        let in_surface = match kind {
-            WidgetKind::Weather => &rt.weather_flyout_surface,
-            WidgetKind::Music => &rt.music_flyout_surface,
-        };
-        let _ = in_surface.animate_compositor_morph_opt(
-            &rt.gfx.dcomp_device,
-            0.0,
-            1.0,
-            0.88,
-            1.0,
-            0.92,
-            1.0,
-            pivot_x,
-            pivot_y,
-            -morph_dx_sign * 22.0 * scale_dpi,
-            0.0,
-            14.0 * scale_dpi * dir,
-            0.0,
-            SpringConfig::popup_open(),
-            0.14,
-            0.50,
-            false,
-        );
-        let _ = rt.gfx.commit_dcomp();
-        show_flyout_window(hwnd, win_rect);
     } else {
-        // Fresh GPU hardware spring open directly inside dwm.exe (zero SetWindowPos jitter).
-        let surface = match kind {
-            WidgetKind::Weather => &rt.weather_flyout_surface,
-            WidgetKind::Music => &rt.music_flyout_surface,
-        };
-        let _ = surface.animate_compositor_spring_opt(
+        let _ = surface.animate_compositor_popup(
             &rt.gfx.dcomp_device,
             0.0,
             1.0,
-            0.88,
+            1.0,
             1.0,
             pivot_x,
             pivot_y,
-            18.0 * scale_dpi * dir,
+            12.0 * scale_dpi * dir,
             0.0,
-            SpringConfig::popup_open(),
-            false,
+            0.16,
+            true,
         );
-        let _ = rt.gfx.commit_dcomp();
-        show_flyout_window(hwnd, win_rect);
     }
+    let _ = rt.gfx.commit_dcomp();
+    show_flyout_window(hwnd, win_rect);
+
     if kind == WidgetKind::Weather && !rt.state.smoke_test {
         rt.weather_fx_started = Instant::now();
         rt.weather_fx_active = true;
@@ -1908,14 +1779,16 @@ fn run_smoke_test_flyouts(rt: &mut UiRuntime) {
     );
     close_active_flyout(rt, false);
 
-    open_settings_window(rt);
-    rt.smoke_tested_settings = rt.settings_host.is_some();
-    info!(
-        webview_created = rt.settings_host.is_some(),
-        tray_ready = rt.tray_icon.is_some(),
-        "Smoke test opened WebView2 Settings window and will now destroy it"
-    );
-    close_settings_window(rt);
+    if rt.state.smoke_test {
+        info!(
+            tray_ready = rt.tray_icon.is_some(),
+            "Smoke test skipped launching WinUI 3 Settings companion process"
+        );
+    } else {
+        open_settings_window(rt);
+        rt.smoke_tested_settings = rt.settings_host.is_some();
+        close_settings_window(rt);
+    }
 
     let tb_hwnd = HWND(rt.state.layout.taskbar_hwnd as *mut _);
     let weather_parent = get_window_parent(rt.weather_hwnd);
@@ -1946,9 +1819,6 @@ fn own_hwnd_list(rt: &UiRuntime) -> Vec<isize> {
     for sec in &rt.secondary_widgets {
         list.push(sec.weather_hwnd.0 as isize);
         list.push(sec.music_hwnd.0 as isize);
-    }
-    if let Some(host) = rt.settings_host.as_ref() {
-        list.push(host.hwnd.0 as isize);
     }
     list
 }
@@ -2013,11 +1883,7 @@ fn build_settings_payload(rt: &UiRuntime) -> SettingsStatePayload {
     let weather_first_when_adjacent =
         rt.state.layout.weather_adjacency == AdjacencySide::RightNeighbor;
 
-    let backdrop_supported = rt
-        .settings_host
-        .as_ref()
-        .map(|h| h.backdrop_supported)
-        .unwrap_or(false);
+    let backdrop_supported = true;
 
     SettingsStatePayload {
         config: rt.state.config.clone(),
@@ -2110,121 +1976,65 @@ fn sync_settings_webview_throttled(rt: &mut UiRuntime, immediate: bool) {
     }
 }
 
-fn reveal_settings_window_if_hidden(rt: &mut UiRuntime) {
-    if let Some(host) = rt.settings_host.as_mut() {
-        let focused = focus_settings_window(host.hwnd);
-        if !host.shown {
-            host.shown = true;
-            unsafe {
-                let _ = KillTimer(rt.host_hwnd, TIMER_SETTINGS_SHOW_FALLBACK);
-            }
-            diag::log_startup(&format!(
-                "settings window revealed (hwnd={:?}, foreground={focused})",
-                host.hwnd
-            ));
-        }
-    }
-}
-
 fn open_settings_window(rt: &mut UiRuntime) {
     close_active_flyout(rt, false);
     if let Some(host) = rt.settings_host.as_ref() {
-        let hwnd = host.hwnd;
-        let _ = apply_settings_titlebar_theme(hwnd, rt.state.theme);
-        let focused = focus_settings_window(hwnd);
-        sync_settings_webview(rt);
-        diag::log_startup(&format!(
-            "re-focused existing settings window (hwnd={hwnd:?}, foreground={focused})"
-        ));
-        return;
-    }
-
-    let dpi = rt
-        .state
-        .layout
-        .weather
-        .dpi
-        .max(rt.state.layout.music.dpi)
-        .max(96);
-    let title = i18n::settings_window_title(rt.state.config.general.language);
-    let hwnd = match create_settings_window(rt.last_monitor_rect, dpi, title) {
-        Ok(h) => h,
-        Err(e) => {
-            diag::log_error("Failed to create Settings window", &e);
-            error!("Failed to create Settings window: {e:#}");
-            if !rt.state.smoke_test && !rt.bench_active {
-                show_error_message_box("Catget", &format!("Failed to create Settings window:\n{e:#}"));
-            }
+        if host.is_alive() {
+            host.focus();
+            sync_settings_webview(rt);
+            diag::log_startup("re-focused existing WinUI 3 settings process");
             return;
         }
-    };
-    let backdrop_supported = apply_settings_titlebar_theme(hwnd, rt.state.theme);
-
-    // Show immediately in interactive mode while Start Menu foreground permission is fresh.
-    // WM_ERASEBKGND paints exact theme background (#161618 / #F2F2F7) so there is zero white flash.
-    let shown_early = if !rt.state.smoke_test && !rt.bench_active {
-        let fg = focus_settings_window(hwnd);
-        diag::log_startup(&format!(
-            "created & pre-focused settings window (hwnd={hwnd:?}, foreground={fg})"
-        ));
-        true
-    } else {
-        false
-    };
+    }
+    // Drop any dead handle before spawning a new instance.
+    rt.settings_host = None;
 
     let initial_state_json = serde_json::to_string(&SettingsServerMessage::State {
         payload: build_settings_payload(rt),
     })
     .unwrap_or_else(|_| "{}".to_string());
-    let mut initial_payload = build_settings_payload(rt);
-    initial_payload.backdrop_supported = backdrop_supported;
-    let initial_payload_json = serde_json::to_string(&initial_payload)
-        .unwrap_or_else(|_| "null".to_string());
+
     let notify_hwnd = rt.host_hwnd.0 as isize;
-    match SettingsWebViewHost::open(hwnd, rt.state.theme, backdrop_supported, &initial_payload_json, move |body| {
-        if let Some(slot) = PENDING_SETTINGS_IPC.get() {
-            if let Ok(mut queue) = slot.lock() {
-                queue.push(body);
+    let closed_hwnd = rt.host_hwnd.0 as isize;
+    match SettingsHost::spawn(
+        initial_state_json.clone(),
+        move |body| {
+            if let Some(slot) = PENDING_SETTINGS_IPC.get() {
+                if let Ok(mut queue) = slot.lock() {
+                    queue.push(body);
+                }
             }
-        }
-        unsafe {
+            unsafe {
+                let _ = PostMessageW(
+                    HWND(notify_hwnd as *mut _),
+                    WM_APP_SETTINGS_IPC,
+                    WPARAM(0),
+                    LPARAM(0),
+                );
+            }
+        },
+        move || unsafe {
             let _ = PostMessageW(
-                HWND(notify_hwnd as *mut _),
-                WM_APP_SETTINGS_IPC,
+                HWND(closed_hwnd as *mut _),
+                WM_APP_SETTINGS_CLOSED,
                 WPARAM(0),
                 LPARAM(0),
             );
-        }
-    }) {
-        Ok(mut host) => {
-            host.shown = shown_early;
-            let (cw, ch) = get_client_size(hwnd);
-            host.resize(cw, ch);
+        },
+    ) {
+        Ok(host) => {
             rt.last_settings_sync_json = initial_state_json;
             rt.settings_host = Some(host);
-            update_inspector_own_hwnds(rt);
-            unsafe {
-                let _ = SetTimer(rt.host_hwnd, TIMER_SETTINGS_SHOW_FALLBACK, 450, None);
-            }
-            // Flush any IPC messages that arrived during nested WebView2 init.
-            let queued: Vec<String> = PENDING_SETTINGS_IPC
-                .get()
-                .and_then(|m| m.lock().ok().map(|mut q| std::mem::take(&mut *q)))
-                .unwrap_or_default();
-            for msg_json in queued {
-                handle_settings_ipc_command(rt, &msg_json);
-            }
-            diag::log_startup("WebView2 Settings host initialized successfully");
-            info!("Created lazy WebView2 Settings window");
+            diag::log_startup("WinUI 3 Settings companion process spawned successfully");
+            info!("Spawned native WinUI 3 Settings window (catget-settings.exe)");
         }
         Err(e) => {
-            diag::log_error("Failed to open WebView2 Settings host", &e);
-            error!("Failed to open WebView2 Settings host: {e:#}");
-            destroy_settings_window(hwnd);
+            diag::log_error("Failed to launch WinUI 3 Settings host", &e);
+            error!("Failed to launch WinUI 3 Settings host: {e:#}");
             if !rt.state.smoke_test && !rt.bench_active {
                 show_error_message_box(
                     "Catget — Settings Error",
-                    &format!("Could not open Settings (WebView2):\n{e:#}\n\nCheck %LOCALAPPDATA%\\catget\\startup.log"),
+                    &format!("Could not open Settings (WinUI 3):\n{e:#}\n\nCheck %LOCALAPPDATA%\\catget\\startup.log"),
                 );
             }
         }
@@ -2232,14 +2042,8 @@ fn open_settings_window(rt: &mut UiRuntime) {
 }
 
 fn close_settings_window(rt: &mut UiRuntime) {
-    unsafe {
-        let _ = KillTimer(rt.host_hwnd, TIMER_SETTINGS_SHOW_FALLBACK);
-        let _ = KillTimer(rt.host_hwnd, TIMER_SETTINGS_BOUNDS_NUDGE);
-    }
-    if let Some(host) = rt.settings_host.take() {
-        let hwnd = host.hwnd;
-        drop(host);
-        destroy_settings_window(hwnd);
+    if let Some(mut host) = rt.settings_host.take() {
+        host.shutdown();
         rt.settings_city_suggestions.clear();
         rt.settings_city_search_loading = false;
         rt.settings_locating = false;
@@ -2248,8 +2052,7 @@ fn close_settings_window(rt: &mut UiRuntime) {
         rt.last_settings_sync_at = None;
         rt.settings_sync_pending = false;
         let _ = unsafe { KillTimer(rt.host_hwnd, TIMER_SETTINGS_SYNC_THROTTLE) };
-        update_inspector_own_hwnds(rt);
-        info!("Closed and destroyed WebView2 Settings window (0 MB idle)");
+        info!("Closed native WinUI 3 Settings companion process (0 MB idle)");
     }
 }
 
@@ -2264,27 +2067,11 @@ fn handle_settings_ipc_command(rt: &mut UiRuntime, raw: &str) {
 
     match cmd {
         SettingsIpcCommand::Ready => {
-            if let Some(host) = rt.settings_host.as_mut() {
-                let (cw, ch) = get_client_size(host.hwnd);
-                host.reveal_and_resize(cw, ch);
-            }
             rt.audio_viz.refresh_audio_apps();
             sync_settings_webview(rt);
-            reveal_settings_window_if_hidden(rt);
-            unsafe {
-                let _ = SetTimer(rt.host_hwnd, TIMER_SETTINGS_BOUNDS_NUDGE, 100, None);
-            }
         }
         SettingsIpcCommand::UpdateConfig { patch, commit } => {
             let outcome = apply_config_patch(&mut rt.state.config, &patch);
-            if outcome.language_changed {
-                if let Some(host) = rt.settings_host.as_ref() {
-                    set_settings_window_title(
-                        host.hwnd,
-                        i18n::settings_window_title(rt.state.config.general.language),
-                    );
-                }
-            }
             if !commit {
                 if outcome.opacity_changed {
                     apply_widget_opacity(rt);
@@ -2357,12 +2144,6 @@ fn handle_settings_ipc_command(rt: &mut UiRuntime, raw: &str) {
             let mut fresh = Config::default();
             fresh.general.start_with_windows = keep_startup;
             rt.state.config = fresh;
-            if let Some(host) = rt.settings_host.as_ref() {
-                set_settings_window_title(
-                    host.hwnd,
-                    i18n::settings_window_title(rt.state.config.general.language),
-                );
-            }
             apply_config_live(rt, true, true, true);
         }
         SettingsIpcCommand::ToggleAdvancedPreset { target } => {
@@ -2504,14 +2285,12 @@ fn apply_config_live(
     let new_theme = detect_taskbar_theme(rt.state.config.general.theme);
     if new_theme != rt.state.theme {
         rt.state.theme = new_theme;
-        let _ = apply_flyout_backdrop(rt.weather_flyout_hwnd, new_theme);
-        let _ = apply_flyout_backdrop(rt.music_flyout_hwnd, new_theme);
-        rt.weather_flyout_backdrop = rt.weather_flyout_surface.has_live_frost();
-        rt.music_flyout_backdrop = rt.music_flyout_surface.has_live_frost();
-        if let Some(host) = rt.settings_host.as_ref() {
-            apply_settings_titlebar_theme(host.hwnd, new_theme);
-            host.set_background_theme(new_theme);
-        }
+        let weather_dwm = apply_flyout_backdrop(rt.weather_flyout_hwnd, new_theme);
+        let music_dwm = apply_flyout_backdrop(rt.music_flyout_hwnd, new_theme);
+        rt.weather_dwm_acrylic = weather_dwm;
+        rt.music_dwm_acrylic = music_dwm;
+        rt.weather_flyout_backdrop = weather_dwm || rt.weather_flyout_surface.has_live_frost();
+        rt.music_flyout_backdrop = music_dwm || rt.music_flyout_surface.has_live_frost();
         let target = pick_music_palette(rt);
         trigger_music_palette_fade(rt, target);
         let w_target = pick_weather_palette(rt);
@@ -3373,37 +3152,6 @@ unsafe extern "system" fn widget_wnd_proc(
             LRESULT(0)
         }
 
-        WM_APP_WEATHER_SCENE_READY => {
-            let pending = PENDING_WEATHER_SCENE
-                .get()
-                .and_then(|m| m.lock().ok().and_then(|mut g| g.take()));
-            if let Some(decoded) = pending {
-                UI_RUNTIME.with(|cell| {
-                    if let Ok(mut guard) = cell.try_borrow_mut() {
-                        if let Some(rt) = guard.as_mut() {
-                            if rt.pending_scene_condition == Some(decoded.condition) {
-                                rt.pending_scene_condition = None;
-                            }
-                            let cond = decoded.condition;
-                            if let Err(e) = rt.weather_scene_cache.install_decoded(
-                                &rt.gfx,
-                                &rt.weather_flyout_surface.d2d_context,
-                                decoded,
-                            ) {
-                                warn!("Failed uploading weather scene {cond:?}: {e:#}");
-                                return;
-                            }
-                            if rt.active_flyout == Some(WidgetKind::Weather) {
-                                rt.dirty_weather_flyout = true;
-                                sync_vsync_pacer(rt);
-                            }
-                        }
-                    }
-                });
-            }
-            LRESULT(0)
-        }
-
         WM_APP_SETTINGS_IPC => {
             UI_RUNTIME.with(|cell| {
                 if let Ok(mut guard) = cell.try_borrow_mut() {
@@ -3415,6 +3163,17 @@ unsafe extern "system" fn widget_wnd_proc(
                         for msg_json in messages {
                             handle_settings_ipc_command(rt, &msg_json);
                         }
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+
+        WM_APP_SETTINGS_CLOSED => {
+            UI_RUNTIME.with(|cell| {
+                if let Ok(mut guard) = cell.try_borrow_mut() {
+                    if let Some(rt) = guard.as_mut() {
+                        close_settings_window(rt);
                     }
                 }
             });
@@ -3708,7 +3467,7 @@ unsafe extern "system" fn widget_wnd_proc(
                                 let (px, py) = flyout_pivot_px(
                                     &rt.weather_flyout_surface,
                                     rt.state.layout.weather.dpi,
-                                    rt.weather_flyout_anim.opens_above,
+                                    rt.weather_opens_above,
                                 );
                                 let _ = rt.weather_flyout_surface.set_compositor_transform(
                                     &rt.gfx.dcomp_device,
@@ -3736,7 +3495,7 @@ unsafe extern "system" fn widget_wnd_proc(
                                 let (px, py) = flyout_pivot_px(
                                     &rt.music_flyout_surface,
                                     rt.state.layout.music.dpi,
-                                    rt.music_flyout_anim.opens_above,
+                                    rt.music_opens_above,
                                 );
                                 let _ = rt.music_flyout_surface.set_compositor_transform(
                                     &rt.gfx.dcomp_device,
@@ -3904,33 +3663,6 @@ unsafe extern "system" fn widget_wnd_proc(
                     if let Ok(guard) = cell.try_borrow() {
                         if let Some(rt) = guard.as_ref() {
                             rt.inspector.request_refresh();
-                        }
-                    }
-                });
-                return LRESULT(0);
-            } else if wparam.0 == TIMER_SETTINGS_SHOW_FALLBACK {
-                let _ = KillTimer(hwnd, TIMER_SETTINGS_SHOW_FALLBACK);
-                UI_RUNTIME.with(|cell| {
-                    if let Ok(mut guard) = cell.try_borrow_mut() {
-                        if let Some(rt) = guard.as_mut() {
-                            if let Some(host) = rt.settings_host.as_mut() {
-                                let (cw, ch) = get_client_size(host.hwnd);
-                                host.reveal_and_resize(cw, ch);
-                            }
-                            reveal_settings_window_if_hidden(rt);
-                        }
-                    }
-                });
-                return LRESULT(0);
-            } else if wparam.0 == TIMER_SETTINGS_BOUNDS_NUDGE {
-                let _ = KillTimer(hwnd, TIMER_SETTINGS_BOUNDS_NUDGE);
-                UI_RUNTIME.with(|cell| {
-                    if let Ok(guard) = cell.try_borrow() {
-                        if let Some(rt) = guard.as_ref() {
-                            if let Some(host) = rt.settings_host.as_ref() {
-                                let (cw, ch) = get_client_size(host.hwnd);
-                                host.resize(cw, ch);
-                            }
                         }
                     }
                 });
@@ -4466,16 +4198,16 @@ unsafe extern "system" fn widget_wnd_proc(
                         if theme_changed || accent_changed {
                             rt.state.theme = new_theme;
                             rt.state.windows_accent = new_accent;
-                            let _ = apply_flyout_backdrop(rt.weather_flyout_hwnd, new_theme);
-                            let _ = apply_flyout_backdrop(rt.music_flyout_hwnd, new_theme);
+                            let weather_dwm =
+                                apply_flyout_backdrop(rt.weather_flyout_hwnd, new_theme);
+                            let music_dwm =
+                                apply_flyout_backdrop(rt.music_flyout_hwnd, new_theme);
+                            rt.weather_dwm_acrylic = weather_dwm;
+                            rt.music_dwm_acrylic = music_dwm;
                             rt.weather_flyout_backdrop =
-                                rt.weather_flyout_surface.has_live_frost();
+                                weather_dwm || rt.weather_flyout_surface.has_live_frost();
                             rt.music_flyout_backdrop =
-                                rt.music_flyout_surface.has_live_frost();
-                            if let Some(host) = rt.settings_host.as_ref() {
-                                apply_settings_titlebar_theme(host.hwnd, new_theme);
-                                host.set_background_theme(new_theme);
-                            }
+                                music_dwm || rt.music_flyout_surface.has_live_frost();
                             if theme_changed {
                                 let target = pick_music_palette(rt);
                                 trigger_music_palette_fade(rt, target);
@@ -4602,6 +4334,15 @@ unsafe extern "system" fn flyout_wnd_proc(
     lparam: LPARAM,
 ) -> LRESULT {
     match msg {
+        WM_NCCALCSIZE => {
+            if wparam.0 != 0 {
+                return LRESULT(0);
+            }
+            DefWindowProcW(hwnd, msg, wparam, lparam)
+        }
+
+        WM_NCHITTEST => LRESULT(HTCLIENT as isize),
+
         WM_ERASEBKGND => LRESULT(1),
 
         WM_PAINT => {
@@ -4615,7 +4356,7 @@ unsafe extern "system" fn flyout_wnd_proc(
                     if let Ok(mut guard) = cell.try_borrow_mut() {
                         if let Some(rt) = guard.as_mut() {
                             let kind = flyout_kind_from_hwnd(rt, hwnd);
-                            // Skip immediate hide if already performing a Dynamic Island morph-out.
+                            // Skip immediate hide if already performing a morph-out.
                             if rt.morphing_out == Some(kind) {
                                 return;
                             }
@@ -4626,7 +4367,8 @@ unsafe extern "system" fn flyout_wnd_proc(
                     }
                 });
             }
-            LRESULT(0)
+            // Forward to DefWindowProcW so Windows 11 DWM activates Mica Alt properly.
+            DefWindowProcW(hwnd, msg, wparam, lparam)
         }
 
         WM_TIMER => {
@@ -4679,12 +4421,24 @@ unsafe extern "system" fn flyout_wnd_proc(
                 if let Ok(mut guard) = cell.try_borrow_mut() {
                     if let Some(rt) = guard.as_mut() {
                         let kind = flyout_kind_from_hwnd(rt, hwnd);
-                        let (card_w, card_h) = match kind {
-                            WidgetKind::Music => (MUSIC_FLYOUT_W_DIP, MUSIC_FLYOUT_H_DIP),
-                            WidgetKind::Weather => (WEATHER_FLYOUT_W_DIP, WEATHER_FLYOUT_H_DIP),
+                        let inside_card = match kind {
+                            WidgetKind::Music => {
+                                rt.music_flyout_state
+                                    .on_pointer_move(x_dip, y_dip, MUSIC_FLYOUT_W_DIP);
+                                x_dip >= 0.0
+                                    && y_dip >= 0.0
+                                    && x_dip <= MUSIC_FLYOUT_W_DIP
+                                    && y_dip <= MUSIC_FLYOUT_H_DIP
+                            }
+                            WidgetKind::Weather => {
+                                rt.weather_flyout_state
+                                    .on_pointer_move(x_dip, y_dip, WEATHER_FLYOUT_W_DIP);
+                                x_dip >= 0.0
+                                    && x_dip <= WEATHER_FLYOUT_W_DIP
+                                    && y_dip >= 0.0
+                                    && y_dip <= WEATHER_FLYOUT_H_DIP
+                            }
                         };
-                        let inside_card =
-                            x_dip >= 0.0 && y_dip >= 0.0 && x_dip <= card_w && y_dip <= card_h;
                         match kind {
                             WidgetKind::Music => {
                                 if rt.music_flyout_state.volume_scrubbing {
@@ -4813,13 +4567,28 @@ unsafe extern "system" fn flyout_wnd_proc(
                 if let Ok(mut guard) = cell.try_borrow_mut() {
                     if let Some(rt) = guard.as_mut() {
                         let kind = flyout_kind_from_hwnd(rt, hwnd);
-                        let (card_w, card_h) = match kind {
-                            WidgetKind::Music => (MUSIC_FLYOUT_W_DIP, MUSIC_FLYOUT_H_DIP),
-                            WidgetKind::Weather => (WEATHER_FLYOUT_W_DIP, WEATHER_FLYOUT_H_DIP),
+                        let inside_down = match kind {
+                            WidgetKind::Music => {
+                                x_dip >= 0.0
+                                    && y_dip >= 0.0
+                                    && x_dip <= MUSIC_FLYOUT_W_DIP
+                                    && y_dip <= MUSIC_FLYOUT_H_DIP
+                            }
+                            WidgetKind::Weather => {
+                                x_dip >= 0.0
+                                    && x_dip <= WEATHER_FLYOUT_W_DIP
+                                    && y_dip >= 0.0
+                                    && y_dip <= WEATHER_FLYOUT_H_DIP
+                            }
                         };
-                        if x_dip < 0.0 || y_dip < 0.0 || x_dip > card_w || y_dip > card_h {
+                        if !inside_down {
                             close_active_flyout(rt, true);
                             return;
+                        }
+                        if kind == WidgetKind::Weather {
+                            rt.weather_flyout_state.on_pointer_down(x_dip, y_dip);
+                        } else {
+                            rt.music_flyout_state.on_pointer_down(x_dip, y_dip);
                         }
                         match kind {
                             WidgetKind::Music => {
@@ -4959,6 +4728,7 @@ unsafe extern "system" fn flyout_wnd_proc(
                                     let _ = ReleaseCapture();
                                 }
                                 let hit = rt.music_flyout_state.hit_test(x_dip, y_dip);
+                                rt.music_flyout_state.on_pointer_up();
                                 let action_to_run = match (pressed, hit) {
                                     (Some(p), Some(h)) if p == h => Some(p),
                                     (None, Some(h)) => Some(h),
@@ -5030,6 +4800,7 @@ unsafe extern "system" fn flyout_wnd_proc(
                                     let _ = ReleaseCapture();
                                 }
                                 let hit = rt.weather_flyout_state.hit_test(x_dip, y_dip);
+                                rt.weather_flyout_state.on_pointer_up();
                                 let action_to_run = match (pressed, hit) {
                                     (Some(p), Some(h)) if p == h => Some(p),
                                     (None, Some(h)) => Some(h),
@@ -5335,130 +5106,6 @@ unsafe extern "system" fn flyout_wnd_proc(
                 if let Ok(mut guard) = cell.try_borrow_mut() {
                     if let Some(rt) = guard.as_mut() {
                         close_active_flyout(rt, false);
-                    }
-                }
-            });
-            LRESULT(0)
-        }
-
-        _ => DefWindowProcW(hwnd, msg, wparam, lparam),
-    }
-}
-
-unsafe extern "system" fn settings_wnd_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: WPARAM,
-    lparam: LPARAM,
-) -> LRESULT {
-    match msg {
-        WM_ERASEBKGND => {
-            let theme = UI_RUNTIME
-                .with(|cell| {
-                    cell.try_borrow()
-                        .ok()
-                        .and_then(|g| g.as_ref().map(|rt| rt.state.theme))
-                })
-                .unwrap_or(ResolvedTheme::Dark);
-            let backdrop_supported = UI_RUNTIME
-                .with(|cell| {
-                    cell.try_borrow()
-                        .ok()
-                        .and_then(|g| {
-                            g.as_ref()
-                                .and_then(|rt| rt.settings_host.as_ref().map(|h| h.backdrop_supported))
-                        })
-                })
-                .unwrap_or(false);
-            paint_settings_bg(hwnd, HDC(wparam.0 as *mut _), theme, backdrop_supported);
-            LRESULT(1)
-        }
-
-        WM_PAINT => {
-            let _ = ValidateRect(hwnd, None);
-            LRESULT(0)
-        }
-
-        WM_ACTIVATE => {
-            if (wparam.0 & 0xFFFF) != WA_INACTIVE as usize {
-                let (cw, ch) = get_client_size(hwnd);
-                UI_RUNTIME.with(|cell| {
-                    if let Ok(guard) = cell.try_borrow() {
-                        if let Some(rt) = guard.as_ref() {
-                            if let Some(host) = rt.settings_host.as_ref() {
-                                if host.hwnd == hwnd {
-                                    host.resize(cw, ch);
-                                }
-                            }
-                        }
-                    }
-                });
-            }
-            LRESULT(0)
-        }
-
-        WM_SIZE => {
-            let (cw, ch) = get_client_size(hwnd);
-            UI_RUNTIME.with(|cell| {
-                if let Ok(guard) = cell.try_borrow() {
-                    if let Some(rt) = guard.as_ref() {
-                        if let Some(host) = rt.settings_host.as_ref() {
-                            if host.hwnd == hwnd {
-                                host.resize(cw, ch);
-                            }
-                        }
-                    }
-                }
-            });
-            LRESULT(0)
-        }
-
-        WM_GETMINMAXINFO => {
-            let mmi = lparam.0 as *mut MINMAXINFO;
-            if !mmi.is_null() {
-                let dpi = GetDpiForWindow(hwnd).max(96) as f32;
-                let scale = dpi / 96.0;
-                (*mmi).ptMinTrackSize.x = (SETTINGS_MIN_W_DIP * scale).round() as i32;
-                (*mmi).ptMinTrackSize.y = (SETTINGS_MIN_H_DIP * scale).round() as i32;
-            }
-            LRESULT(0)
-        }
-
-        WM_DPICHANGED => {
-            let suggested = lparam.0 as *const windows::Win32::Foundation::RECT;
-            if !suggested.is_null() {
-                let rc = *suggested;
-                let _ = windows::Win32::UI::WindowsAndMessaging::SetWindowPos(
-                    hwnd,
-                    None,
-                    rc.left,
-                    rc.top,
-                    rc.right - rc.left,
-                    rc.bottom - rc.top,
-                    windows::Win32::UI::WindowsAndMessaging::SWP_NOZORDER
-                        | windows::Win32::UI::WindowsAndMessaging::SWP_NOACTIVATE,
-                );
-            }
-            let (cw, ch) = get_client_size(hwnd);
-            UI_RUNTIME.with(|cell| {
-                if let Ok(guard) = cell.try_borrow() {
-                    if let Some(rt) = guard.as_ref() {
-                        if let Some(host) = rt.settings_host.as_ref() {
-                            if host.hwnd == hwnd {
-                                host.resize(cw, ch);
-                            }
-                        }
-                    }
-                }
-            });
-            LRESULT(0)
-        }
-
-        WM_CLOSE => {
-            UI_RUNTIME.with(|cell| {
-                if let Ok(mut guard) = cell.try_borrow_mut() {
-                    if let Some(rt) = guard.as_mut() {
-                        close_settings_window(rt);
                     }
                 }
             });

@@ -52,10 +52,7 @@ impl LyricsState {
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
-#[allow(dead_code)]
 pub struct LrclibTrackResponse {
-    pub track_name: Option<String>,
-    pub artist_name: Option<String>,
     pub duration: Option<f64>,
     #[serde(default)]
     pub instrumental: bool,
@@ -658,24 +655,18 @@ mod tests {
     fn selects_best_synced_search_match_by_duration() {
         let candidates = vec![
             LrclibTrackResponse {
-                track_name: Some("Yellow".into()),
-                artist_name: Some("Coldplay".into()),
                 duration: Some(266.0),
                 instrumental: false,
                 plain_lyrics: Some("Look at the stars".into()),
                 synced_lyrics: None,
             },
             LrclibTrackResponse {
-                track_name: Some("Yellow".into()),
-                artist_name: Some("Coldplay".into()),
                 duration: Some(290.0),
                 instrumental: false,
                 plain_lyrics: None,
                 synced_lyrics: Some("[00:35.00]Look at the stars".into()),
             },
             LrclibTrackResponse {
-                track_name: Some("Yellow".into()),
-                artist_name: Some("Coldplay".into()),
                 duration: Some(267.0),
                 instrumental: false,
                 plain_lyrics: None,

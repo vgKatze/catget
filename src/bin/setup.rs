@@ -42,8 +42,8 @@ use windows::Win32::Graphics::DirectWrite::{
 };
 use windows::Win32::Graphics::Dwm::{
     DwmExtendFrameIntoClientArea, DwmSetWindowAttribute, DWMSBT_MAINWINDOW,
-    DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
-    DWMWCP_ROUND,
+    DWMSBT_TRANSIENTWINDOW, DWMWA_SYSTEMBACKDROP_TYPE, DWMWA_USE_IMMERSIVE_DARK_MODE,
+    DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
 };
 use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
@@ -104,14 +104,14 @@ const EMBEDDED_APP_EXE: Option<&[u8]> = None;
 #[cfg(not(has_embedded_payload))]
 const EMBEDDED_APP_SHA256: Option<&str> = None;
 
-#[cfg(has_embedded_wv2_loader)]
-const EMBEDDED_WV2_LOADER: Option<&[u8]> = Some(include_bytes!(env!("EMBEDDED_WV2_LOADER")));
-#[cfg(has_embedded_wv2_loader)]
-const EMBEDDED_WV2_SHA256: Option<&str> = Some(env!("EMBEDDED_WV2_SHA256"));
-#[cfg(not(has_embedded_wv2_loader))]
-const EMBEDDED_WV2_LOADER: Option<&[u8]> = None;
-#[cfg(not(has_embedded_wv2_loader))]
-const EMBEDDED_WV2_SHA256: Option<&str> = None;
+#[cfg(has_embedded_settings_zip)]
+const EMBEDDED_SETTINGS_ZIP: Option<&[u8]> = Some(include_bytes!(env!("EMBEDDED_SETTINGS_ZIP")));
+#[cfg(has_embedded_settings_zip)]
+const EMBEDDED_SETTINGS_SHA256: Option<&str> = Some(env!("EMBEDDED_SETTINGS_SHA256"));
+#[cfg(not(has_embedded_settings_zip))]
+const EMBEDDED_SETTINGS_ZIP: Option<&[u8]> = None;
+#[cfg(not(has_embedded_settings_zip))]
+const EMBEDDED_SETTINGS_SHA256: Option<&str> = None;
 
 const APP_USER_MODEL_ID: &str = "vgKatze.Catget";
 
@@ -119,6 +119,14 @@ const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 const APP_NAME: &str = "Catget";
 const APP_PUBLISHER: &str = "vgKatze";
 const APP_EXE_NAME: &str = "catget.exe";
+const SETTINGS_DIR_NAME: &str = "settings";
+const SETTINGS_EXE_NAME: &str = "catget-settings.exe";
+const MANAGED_PROCESS_NAMES: &[&str] = &[
+    APP_EXE_NAME,
+    SETTINGS_EXE_NAME,
+    "taskbar-widgets.exe",
+    "TaskbarWidgets.exe",
+];
 const SETUP_CLASS_NAME: PCWSTR = w!("Catget.SetupWindow");
 const HOST_CLASS_NAME: PCWSTR = w!("Catget.HostWindow");
 const WM_APP_QUIT_CLEAN: u32 = 0x8000 + 36;
@@ -620,28 +628,6 @@ fn verify_written_file(path: &Path, expected: &[u8], expected_sha256: Option<&st
     Ok(())
 }
 
-fn resolve_wv2_loader_payload() -> Result<Vec<u8>> {
-    if let Some(bytes) = EMBEDDED_WV2_LOADER {
-        return Ok(bytes.to_vec());
-    }
-    let current = std::env::current_exe().unwrap_or_default();
-    let parent = current.parent().unwrap_or_else(|| Path::new("."));
-    let candidates = [
-        parent.join("WebView2Loader.dll"),
-        parent.join("target").join("release").join("WebView2Loader.dll"),
-        PathBuf::from("target").join("release").join("WebView2Loader.dll"),
-    ];
-    for c in candidates {
-        if c.is_file() {
-            return fs::read(&c)
-                .with_context(|| format!("Failed to read WebView2Loader.dll from {}", c.display()));
-        }
-    }
-    Err(anyhow!(
-        "Embedded WebView2Loader.dll missing and no adjacent x64 WebView2Loader.dll found"
-    ))
-}
-
 fn resolve_app_payload() -> Result<Vec<u8>> {
     if let Some(bytes) = EMBEDDED_APP_EXE {
         return Ok(bytes.to_vec());
@@ -664,6 +650,12 @@ fn resolve_app_payload() -> Result<Vec<u8>> {
     ))
 }
 
+fn is_managed_process_name(name: &str) -> bool {
+    MANAGED_PROCESS_NAMES
+        .iter()
+        .any(|target| name.eq_ignore_ascii_case(target))
+}
+
 fn stop_running_app() {
     // 1. Ask running host window to exit gracefully so tray icon cleans up cleanly.
     if let Ok(hwnd) = unsafe { FindWindowW(HOST_CLASS_NAME, w!("Catget Host")) } {
@@ -681,7 +673,7 @@ fn stop_running_app() {
         }
     }
 
-    // 2. Terminate any remaining taskbar-widgets.exe processes.
+    // 2. Terminate any remaining Catget / Settings / legacy processes so DLLs are unlocked.
     let my_pid = std::process::id();
     let Ok(snap) = (unsafe { CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) }) else {
         return;
@@ -698,13 +690,13 @@ fn stop_running_app() {
                 .position(|&c| c == 0)
                 .unwrap_or(entry.szExeFile.len());
             let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
-            if entry.th32ProcessID != my_pid && name.eq_ignore_ascii_case(APP_EXE_NAME) {
+            if entry.th32ProcessID != my_pid && is_managed_process_name(&name) {
                 if let Ok(proc_h) = unsafe {
                     OpenProcess(PROCESS_TERMINATE | PROCESS_SYNCHRONIZE, false, entry.th32ProcessID)
                 } {
                     unsafe {
                         let _ = TerminateProcess(proc_h, 0);
-                        let _ = WaitForSingleObject(proc_h, 2000);
+                        let _ = WaitForSingleObject(proc_h, 2500);
                         let _ = CloseHandle(proc_h);
                     }
                 }
@@ -717,7 +709,7 @@ fn stop_running_app() {
     unsafe {
         let _ = CloseHandle(snap);
     }
-    thread::sleep(Duration::from_millis(150));
+    thread::sleep(Duration::from_millis(200));
 }
 
 fn is_app_process_running() -> bool {
@@ -738,7 +730,7 @@ fn is_app_process_running() -> bool {
                 .position(|&c| c == 0)
                 .unwrap_or(entry.szExeFile.len());
             let name = String::from_utf16_lossy(&entry.szExeFile[..end]);
-            if entry.th32ProcessID != my_pid && name.eq_ignore_ascii_case(APP_EXE_NAME) {
+            if entry.th32ProcessID != my_pid && is_managed_process_name(&name) {
                 found = true;
                 break;
             }
@@ -751,6 +743,181 @@ fn is_app_process_running() -> bool {
         let _ = CloseHandle(snap);
     }
     found
+}
+
+fn dir_size_bytes(dir: &Path) -> u64 {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            total += dir_size_bytes(&p);
+        } else if let Ok(meta) = entry.metadata() {
+            total += meta.len();
+        }
+    }
+    total
+}
+
+/// Removes obsolete/stale files and old settings runtime inside `install_dir`
+/// while preserving `catget.exe` and `uninstall.exe` for atomic replacement,
+/// and removes legacy WebView2 cache directories without touching user config or lyrics cache.
+fn clean_stale_install_files(install_dir: &Path) -> std::io::Result<usize> {
+    let mut removed = 0usize;
+    if install_dir.is_dir() {
+        for entry in fs::read_dir(install_dir)? {
+            let entry = entry?;
+            let name = entry.file_name().to_string_lossy().to_string();
+            let keep = name.eq_ignore_ascii_case(APP_EXE_NAME)
+                || name.eq_ignore_ascii_case("uninstall.exe");
+            if keep {
+                continue;
+            }
+            let path = entry.path();
+            let res = if path.is_dir() {
+                fs::remove_dir_all(&path)
+            } else {
+                fs::remove_file(&path)
+            };
+            match res {
+                Ok(()) => removed += 1,
+                Err(e) if is_access_denied(&e) => return Err(e),
+                Err(e) => {
+                    setup_log(&format!("warn: failed to remove stale {}: {e}", path.display()));
+                }
+            }
+        }
+    }
+
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        let local_root = PathBuf::from(local);
+        for obsolete in [
+            local_root.join("catget").join("webview2"),
+            local_root.join("taskbar-widgets").join("webview2"),
+        ] {
+            if obsolete.is_dir() {
+                if fs::remove_dir_all(&obsolete).is_ok() {
+                    removed += 1;
+                    setup_log(&format!("removed obsolete cache {}", obsolete.display()));
+                }
+            }
+        }
+    }
+
+    setup_log(&format!(
+        "clean_stale_install_files removed {removed} obsolete entries from {}",
+        install_dir.display()
+    ));
+    Ok(removed)
+}
+
+fn resolve_settings_zip() -> Result<Option<(Vec<u8>, Option<&'static str>)>> {
+    if let Some(bytes) = EMBEDDED_SETTINGS_ZIP {
+        return Ok(Some((bytes.to_vec(), EMBEDDED_SETTINGS_SHA256)));
+    }
+    let current = std::env::current_exe().unwrap_or_default();
+    let parent = current.parent().unwrap_or_else(|| Path::new("."));
+    let candidates = [
+        parent.join("settings-payload.zip"),
+        parent.join("target").join("release").join("settings-payload.zip"),
+        PathBuf::from("target").join("release").join("settings-payload.zip"),
+    ];
+    for c in candidates {
+        if c.is_file() {
+            let bytes = fs::read(&c)
+                .with_context(|| format!("Failed to read settings payload from {}", c.display()))?;
+            return Ok(Some((bytes, None)));
+        }
+    }
+    if EMBEDDED_APP_EXE.is_some() {
+        return Err(anyhow!(
+            "Embedded settings payload missing from Catget-Setup.exe"
+        ));
+    }
+    Ok(None)
+}
+
+fn extract_zip_archive(zip_path: &Path, dest_dir: &Path) -> Result<()> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+    fs::create_dir_all(dest_dir)
+        .with_context(|| format!("Failed to create {}", dest_dir.display()))?;
+
+    let tar_path = Path::new(r"C:\Windows\System32\tar.exe");
+    if tar_path.is_file() {
+        let status = Command::new(tar_path)
+            .args(["-xf"])
+            .arg(zip_path)
+            .arg("-C")
+            .arg(dest_dir)
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        if let Ok(st) = status {
+            if st.success() {
+                return Ok(());
+            }
+            setup_log(&format!("warn: tar.exe exited with {st}; falling back to Expand-Archive"));
+        }
+    }
+
+    let zip_escaped = zip_path.to_string_lossy().replace('\'', "''");
+    let dest_escaped = dest_dir.to_string_lossy().replace('\'', "''");
+    let ps_cmd = format!(
+        "Expand-Archive -LiteralPath '{zip_escaped}' -DestinationPath '{dest_escaped}' -Force"
+    );
+    let status = Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", &ps_cmd])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status()
+        .context("Failed to spawn PowerShell Expand-Archive")?;
+    if !status.success() {
+        return Err(anyhow!("Expand-Archive failed with exit status {status}"));
+    }
+    Ok(())
+}
+
+fn extract_settings_payload(install_dir: &Path) -> Result<u64> {
+    let Some((zip_bytes, expected_sha)) = resolve_settings_zip()? else {
+        setup_log("warn: no settings payload available in dev build; skipping settings extraction");
+        return Ok(0);
+    };
+
+    if let Some(want) = expected_sha {
+        let got = sha256_hex(&zip_bytes);
+        if !got.eq_ignore_ascii_case(want) {
+            return Err(anyhow!(
+                "Embedded settings payload SHA-256 mismatch: expected {want}, got {got}"
+            ));
+        }
+    }
+
+    let temp_zip = install_dir.join(format!("settings-staging-{}.zip", std::process::id()));
+    let _ = fs::remove_file(&temp_zip);
+    fs::write(&temp_zip, &zip_bytes)
+        .with_context(|| format!("Failed to stage settings archive at {}", temp_zip.display()))?;
+
+    let settings_dir = install_dir.join(SETTINGS_DIR_NAME);
+    let extract_res = extract_zip_archive(&temp_zip, &settings_dir);
+    let _ = fs::remove_file(&temp_zip);
+    extract_res?;
+
+    let settings_exe = settings_dir.join(SETTINGS_EXE_NAME);
+    if !settings_exe.is_file() {
+        return Err(anyhow!(
+            "Extracted settings payload is missing {}",
+            settings_exe.display()
+        ));
+    }
+
+    let bytes = dir_size_bytes(&settings_dir);
+    setup_log(&format!(
+        "extracted settings runtime into {} ({bytes} bytes)",
+        settings_dir.display()
+    ));
+    Ok(bytes)
 }
 
 fn set_shortcut_aumid(link: &IShellLinkW, aumid: &str) -> Result<()> {
@@ -896,13 +1063,12 @@ enum OpError {
 
 fn install_app(opts: &InstallOptions, lang: Lang, progress: &mut dyn FnMut(f32, &str)) -> std::result::Result<(), OpError> {
     setup_log(&format!(
-        "install_app start dir={} startup={} desktop={} launch={} embedded_app={} embedded_wv2={}",
+        "install_app start dir={} startup={} desktop={} launch={} embedded_app={}",
         opts.install_dir.display(),
         opts.enable_startup,
         opts.desktop_shortcut,
         opts.launch_after_install,
-        EMBEDDED_APP_EXE.is_some(),
-        EMBEDDED_WV2_LOADER.is_some()
+        EMBEDDED_APP_EXE.is_some()
     ));
 
     progress(0.10, lang.pick("Stopping running instance...", "Çalışan uygulama kapatılıyor..."));
@@ -927,13 +1093,18 @@ fn install_app(opts: &InstallOptions, lang: Lang, progress: &mut dyn FnMut(f32, 
     let _ = fs::remove_file(&probe_path);
 
     let dest_exe = opts.install_dir.join(APP_EXE_NAME);
-    let loader_dest = opts.install_dir.join("WebView2Loader.dll");
     wait_until_file_unlocked(&dest_exe, Duration::from_millis(2000));
-    wait_until_file_unlocked(&loader_dest, Duration::from_millis(2000));
+
+    progress(0.32, lang.pick("Cleaning old files...", "Eski dosyalar temizleniyor..."));
+    if let Err(e) = clean_stale_install_files(&opts.install_dir) {
+        if is_access_denied(&e) {
+            return Err(OpError::NeedsElevation(e.to_string()));
+        }
+        return Err(OpError::Other(format!("Failed to clean stale files: {e}")));
+    }
 
     progress(0.45, lang.pick("Extracting application files...", "Uygulama dosyaları çıkarılıyor..."));
     let payload = resolve_app_payload().map_err(|e| OpError::Other(e.to_string()))?;
-    let wv2_payload = resolve_wv2_loader_payload().map_err(|e| OpError::Other(e.to_string()))?;
 
     write_file_atomic(&dest_exe, &payload).map_err(|e| {
         if is_access_denied(&e) {
@@ -945,21 +1116,14 @@ fn install_app(opts: &InstallOptions, lang: Lang, progress: &mut dyn FnMut(f32, 
     verify_written_file(&dest_exe, &payload, EMBEDDED_APP_SHA256)
         .map_err(|e| OpError::Other(e.to_string()))?;
 
-    write_file_atomic(&loader_dest, &wv2_payload).map_err(|e| {
-        if is_access_denied(&e) {
-            OpError::NeedsElevation(e.to_string())
-        } else {
-            OpError::Other(format!("Failed to write WebView2Loader.dll: {e}"))
-        }
-    })?;
-    verify_written_file(&loader_dest, &wv2_payload, EMBEDDED_WV2_SHA256)
-        .map_err(|e| OpError::Other(e.to_string()))?;
-
     setup_log(&format!(
-        "verified installed binaries: exe={} bytes, wv2={} bytes",
-        payload.len(),
-        wv2_payload.len()
+        "verified installed binary: exe={} bytes",
+        payload.len()
     ));
+
+    progress(0.58, lang.pick("Extracting settings runtime...", "Ayarlar bileşenleri çıkarılıyor..."));
+    let settings_bytes = extract_settings_payload(&opts.install_dir)
+        .map_err(|e| OpError::Other(e.to_string()))?;
 
     let uninstall_exe = opts.install_dir.join("uninstall.exe");
     if let Ok(self_exe) = std::env::current_exe() {
@@ -983,7 +1147,7 @@ fn install_app(opts: &InstallOptions, lang: Lang, progress: &mut dyn FnMut(f32, 
             &lnk,
             &dest_exe,
             &opts.install_dir,
-            "Lightweight Windows 10/11 Liquid Glass taskbar widgets for Weather and Music with synced lyrics",
+            "Lightweight Windows 10/11 taskbar widgets for Weather and Music with synced lyrics",
         )
         .map_err(|e| OpError::Other(format!("Failed to create Start Menu shortcut: {e}")))?;
         let lnk_len = fs::metadata(&lnk).map(|m| m.len()).unwrap_or(0);
@@ -1014,7 +1178,8 @@ fn install_app(opts: &InstallOptions, lang: Lang, progress: &mut dyn FnMut(f32, 
     let dir_str = opts.install_dir.to_string_lossy().to_string();
     let uninst_str = format_uninstall_command(&uninstall_exe, false);
     let quiet_uninst_str = format_uninstall_command(&uninstall_exe, true);
-    let size_kb = ((payload.len() as u64) * 2 / 1024).max(1024) as u32;
+    let uninstall_bytes = fs::metadata(&uninstall_exe).map(|m| m.len()).unwrap_or(0);
+    let size_kb = (((payload.len() as u64) + uninstall_bytes + settings_bytes) / 1024).max(1024) as u32;
 
     reg_write_string(APP_PATHS_SUBKEY, None, &exe_str)
         .map_err(|e| OpError::Other(e.to_string()))?;
@@ -1092,12 +1257,31 @@ fn uninstall_app(
     cleanup_stale_start_tiles();
 
     progress(0.75, lang.pick("Removing application files...", "Uygulama dosyaları siliniyor..."));
-    for fname in [APP_EXE_NAME, "WebView2Loader.dll"] {
-        let p = install_dir.join(fname);
-        if p.is_file() {
-            if let Err(e) = fs::remove_file(&p) {
-                if is_access_denied(&e) {
-                    return Err(OpError::NeedsElevation(e.to_string()));
+    let settings_dir = install_dir.join(SETTINGS_DIR_NAME);
+    if settings_dir.is_dir() {
+        if let Err(e) = fs::remove_dir_all(&settings_dir) {
+            if is_access_denied(&e) {
+                return Err(OpError::NeedsElevation(e.to_string()));
+            }
+        }
+    }
+    if install_dir.is_dir() {
+        if let Ok(entries) = fs::read_dir(install_dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if name.eq_ignore_ascii_case("uninstall.exe") {
+                    continue;
+                }
+                let p = entry.path();
+                let res = if p.is_dir() {
+                    fs::remove_dir_all(&p)
+                } else {
+                    fs::remove_file(&p)
+                };
+                if let Err(e) = res {
+                    if is_access_denied(&e) {
+                        return Err(OpError::NeedsElevation(e.to_string()));
+                    }
                 }
             }
         }
@@ -1477,6 +1661,17 @@ fn apply_mica(hwnd: HWND, dark: bool) -> bool {
             cyBottomHeight: -1,
         };
         let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+        let acrylic = DWMSBT_TRANSIENTWINDOW;
+        if DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE,
+            &acrylic as *const _ as *const _,
+            size_of::<i32>() as u32,
+        )
+        .is_ok()
+        {
+            return true;
+        }
         let backdrop = DWMSBT_MAINWINDOW;
         DwmSetWindowAttribute(
             hwnd,
@@ -1489,110 +1684,115 @@ fn apply_mica(hwnd: HWND, dark: bool) -> bool {
 }
 
 fn draw_app_badge(ctx: &ID2D1DeviceContext, rect: D2D_RECT_F) {
-    use windows::Win32::Graphics::Direct2D::Common::{
-        D2D1_BEZIER_SEGMENT, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED, D2D1_GRADIENT_STOP,
-    };
     use windows::Win32::Graphics::Direct2D::{
-        ID2D1RenderTarget, D2D1_BRUSH_PROPERTIES, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
-        D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+        ID2D1BitmapBrush1, D2D1_BITMAP_BRUSH_PROPERTIES1, D2D1_BRUSH_PROPERTIES,
+        D2D1_EXTEND_MODE_CLAMP, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
     };
+    use windows::Win32::Graphics::Imaging::{
+        CLSID_WICImagingFactory, GUID_WICPixelFormat32bppPBGRA, IWICImagingFactory,
+        WICBitmapDitherTypeNone, WICBitmapPaletteTypeCustom, WICDecodeMetadataCacheOnLoad,
+    };
+
+    const APP_ICON_PNG: &[u8] = include_bytes!("../../assets/app-icon.png");
 
     let w = rect.right - rect.left;
     let h = rect.bottom - rect.top;
-    let r = w * 0.26;
+    let r = w * 0.22;
     let rr = D2D1_ROUNDED_RECT { rect, radiusX: r, radiusY: r };
 
-    // Rose-Blush Quartz diagonal gradient (#FAD4DF -> #F2A7C0 -> #D87A9E)
-    let stops = [
-        D2D1_GRADIENT_STOP {
-            position: 0.0,
-            color: D2D1_COLOR_F { r: 0.980, g: 0.831, b: 0.875, a: 1.0 },
-        },
-        D2D1_GRADIENT_STOP {
-            position: 0.52,
-            color: D2D1_COLOR_F { r: 0.949, g: 0.655, b: 0.753, a: 1.0 },
-        },
-        D2D1_GRADIENT_STOP {
-            position: 1.0,
-            color: D2D1_COLOR_F { r: 0.847, g: 0.478, b: 0.620, a: 1.0 },
-        },
-    ];
-    let bg_brush = unsafe {
-        ID2D1RenderTarget::CreateGradientStopCollection(
-            ctx,
-            &stops,
-            D2D1_GAMMA_2_2,
-            D2D1_EXTEND_MODE_CLAMP,
-        )
-        .ok()
-        .and_then(|sc| {
-            ctx.CreateLinearGradientBrush(
-                &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
-                    startPoint: D2D_POINT_2F { x: rect.left, y: rect.top },
-                    endPoint: D2D_POINT_2F { x: rect.right, y: rect.bottom },
-                },
-                Some(&D2D1_BRUSH_PROPERTIES {
-                    opacity: 1.0,
-                    transform: Matrix3x2::identity(),
-                }),
-                &sc,
+    let decoded: Option<(u32, u32, Vec<u8>)> = (|| unsafe {
+        let hr = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+        let uninit = hr.is_ok();
+        let out = (|| -> Option<(u32, u32, Vec<u8>)> {
+            let factory: IWICImagingFactory =
+                CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+            let stream = factory.CreateStream().ok()?;
+            stream.InitializeFromMemory(APP_ICON_PNG).ok()?;
+            let decoder = factory
+                .CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnLoad)
+                .ok()?;
+            let frame = decoder.GetFrame(0).ok()?;
+            let conv = factory.CreateFormatConverter().ok()?;
+            conv.Initialize(
+                &frame,
+                &GUID_WICPixelFormat32bppPBGRA,
+                WICBitmapDitherTypeNone,
+                None,
+                0.0,
+                WICBitmapPaletteTypeCustom,
             )
-            .ok()
-        })
-    };
+            .ok()?;
+            let mut pw = 0u32;
+            let mut ph = 0u32;
+            conv.GetSize(&mut pw, &mut ph).ok()?;
+            if pw == 0 || ph == 0 {
+                return None;
+            }
+            let stride = pw.checked_mul(4)?;
+            let mut buf = vec![0u8; (stride as usize).checked_mul(ph as usize)?];
+            conv.CopyPixels(std::ptr::null(), stride, &mut buf).ok()?;
+            Some((pw, ph, buf))
+        })();
+        if uninit {
+            CoUninitialize();
+        }
+        out
+    })();
 
-    if let Some(bg) = bg_brush {
-        unsafe { ctx.FillRoundedRectangle(&rr, &bg) };
-    } else if let Ok(fb) = unsafe {
-        ctx.CreateSolidColorBrush(&D2D1_COLOR_F { r: 0.949, g: 0.655, b: 0.753, a: 1.0 }, None)
-    } {
-        unsafe { ctx.FillRoundedRectangle(&rr, &fb) };
-    }
-
-    // Minimalist organic obsidian-plum black cat silhouette (#14121B)
-    let p = |x: f32, y: f32| D2D_POINT_2F {
-        x: rect.left + (x / 64.0) * w,
-        y: rect.top + (y / 64.0) * h,
-    };
-    if let (Ok(factory), Ok(cat_b), Ok(eye_b), Ok(rim_b)) = (
-        unsafe { ctx.GetFactory() },
-        unsafe { ctx.CreateSolidColorBrush(&D2D1_COLOR_F { r: 0.078, g: 0.071, b: 0.106, a: 1.0 }, None) },
-        unsafe { ctx.CreateSolidColorBrush(&D2D1_COLOR_F { r: 1.0, g: 0.957, b: 0.969, a: 0.98 }, None) },
-        unsafe { ctx.CreateSolidColorBrush(&D2D1_COLOR_F { r: 1.0, g: 0.961, b: 0.973, a: 0.45 }, None) },
-    ) {
-        if let Ok(path) = unsafe { factory.CreatePathGeometry() } {
-            if let Ok(sink) = unsafe { path.Open() } {
+    if let Some((pw, ph, pixels)) = decoded {
+        let bmp_props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT {
+                format: DXGI_FORMAT_B8G8R8A8_UNORM,
+                alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED,
+            },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: windows::Win32::Graphics::Direct2D::D2D1_BITMAP_OPTIONS_NONE,
+            ..Default::default()
+        };
+        let size = windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U {
+            width: pw,
+            height: ph,
+        };
+        if let Ok(bmp) = unsafe { ctx.CreateBitmap(size, Some(pixels.as_ptr() as *const _), pw * 4, &bmp_props) } {
+            let bprops = D2D1_BITMAP_BRUSH_PROPERTIES1 {
+                extendModeX: D2D1_EXTEND_MODE_CLAMP,
+                extendModeY: D2D1_EXTEND_MODE_CLAMP,
+                interpolationMode: D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC,
+            };
+            let brush_props = D2D1_BRUSH_PROPERTIES {
+                opacity: 1.0,
+                transform: Matrix3x2 {
+                    M11: w / pw as f32,
+                    M12: 0.0,
+                    M21: 0.0,
+                    M22: h / ph as f32,
+                    M31: rect.left,
+                    M32: rect.top,
+                },
+            };
+            if let Ok(brush) = unsafe { ctx.CreateBitmapBrush(&bmp, Some(&bprops), Some(&brush_props)) } {
+                let brush1: ID2D1BitmapBrush1 = brush;
                 unsafe {
-                    sink.BeginFigure(p(11.0, 62.0), D2D1_FIGURE_BEGIN_FILLED);
-                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(11.0, 53.0), point2: p(16.2, 48.2), point3: p(21.8, 46.2) });
-                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(17.6, 43.2), point2: p(15.2, 38.6), point3: p(15.6, 32.8) });
-                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(15.9, 28.4), point2: p(15.0, 21.2), point3: p(16.2, 14.2) });
-                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(16.7, 11.4), point2: p(19.6, 10.7), point3: p(21.8, 12.6) });
-                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(24.6, 15.0), point2: p(26.8, 19.6), point3: p(27.9, 22.8) });
-                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(29.2, 22.5), point2: p(30.6, 22.3), point3: p(32.0, 22.3) });
-                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(33.4, 22.3), point2: p(34.8, 22.5), point3: p(36.1, 22.8) });
-                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(37.2, 19.6), point2: p(39.4, 15.0), point3: p(42.2, 12.6) });
-                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(44.4, 10.7), point2: p(47.3, 11.4), point3: p(47.8, 14.2) });
-                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(49.0, 21.2), point2: p(48.1, 28.4), point3: p(48.4, 32.8) });
-                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(48.8, 38.6), point2: p(46.4, 43.2), point3: p(42.2, 46.2) });
-                    sink.AddBezier(&D2D1_BEZIER_SEGMENT { point1: p(47.8, 48.2), point2: p(53.0, 53.0), point3: p(53.0, 62.0) });
-                    sink.EndFigure(D2D1_FIGURE_END_CLOSED);
-                    let _ = sink.Close();
-                    ctx.FillGeometry(&path, &cat_b, None);
+                    ctx.FillRoundedRectangle(&rr, &brush1);
                 }
+                if let Ok(rim) = unsafe {
+                    ctx.CreateSolidColorBrush(&D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.16 }, None)
+                } {
+                    unsafe {
+                        ctx.DrawRoundedRectangle(&rr, &rim, 1.0, None);
+                    }
+                }
+                return;
             }
         }
-        unsafe {
-            ctx.FillEllipse(
-                &D2D1_ELLIPSE { point: p(25.2, 35.6), radiusX: w * 0.046, radiusY: h * 0.032 },
-                &eye_b,
-            );
-            ctx.FillEllipse(
-                &D2D1_ELLIPSE { point: p(38.8, 35.6), radiusX: w * 0.046, radiusY: h * 0.032 },
-                &eye_b,
-            );
-            ctx.DrawRoundedRectangle(&rr, &rim_b, 1.0, None);
-        }
+    }
+
+    // Fallback slate-blue badge if WIC decode ever fails.
+    if let Ok(fb) = unsafe {
+        ctx.CreateSolidColorBrush(&D2D1_COLOR_F { r: 0.325, g: 0.514, b: 0.651, a: 1.0 }, None)
+    } {
+        unsafe { ctx.FillRoundedRectangle(&rr, &fb) };
     }
 }
 
@@ -1625,23 +1825,23 @@ fn render_setup(app: &mut SetupApp) -> Result<()> {
 
     let (shell_c, card_c, border_c, pri_c, sec_c, btn_c, btn_hov_c) = if app.dark {
         (
-            D2D1_COLOR_F { r: 0.09, g: 0.10, b: 0.12, a: if app.mica_ok { 0.16 } else { 1.0 } },
-            D2D1_COLOR_F { r: 0.14, g: 0.15, b: 0.18, a: 0.88 },
-            D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.10 },
+            D2D1_COLOR_F { r: 0.051, g: 0.063, b: 0.090, a: if app.mica_ok { 0.42 } else { 1.0 } },
+            D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.065 },
+            D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.14 },
             D2D1_COLOR_F { r: 0.96, g: 0.97, b: 0.99, a: 1.0 },
-            D2D1_COLOR_F { r: 0.74, g: 0.77, b: 0.83, a: 1.0 },
-            D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.08 },
-            D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.15 },
+            D2D1_COLOR_F { r: 0.78, g: 0.81, b: 0.88, a: 0.76 },
+            D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.09 },
+            D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.16 },
         )
     } else {
         (
-            D2D1_COLOR_F { r: 0.95, g: 0.96, b: 0.98, a: if app.mica_ok { 0.18 } else { 1.0 } },
-            D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.90 },
-            D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.09 },
-            D2D1_COLOR_F { r: 0.08, g: 0.09, b: 0.12, a: 1.0 },
-            D2D1_COLOR_F { r: 0.34, g: 0.37, b: 0.44, a: 1.0 },
-            D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.06 },
-            D2D1_COLOR_F { r: 0.0, g: 0.0, b: 0.0, a: 0.12 },
+            D2D1_COLOR_F { r: 0.929, g: 0.945, b: 0.965, a: if app.mica_ok { 0.42 } else { 1.0 } },
+            D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.78 },
+            D2D1_COLOR_F { r: 0.06, g: 0.09, b: 0.16, a: 0.08 },
+            D2D1_COLOR_F { r: 0.07, g: 0.08, b: 0.10, a: 1.0 },
+            D2D1_COLOR_F { r: 0.32, g: 0.35, b: 0.40, a: 1.0 },
+            D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.72 },
+            D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.94 },
         )
     };
     let accent_c = D2D1_COLOR_F { r: ar, g: ag, b: ab, a: 1.0 };
@@ -1691,7 +1891,7 @@ fn render_setup(app: &mut SetupApp) -> Result<()> {
     draw_text(ctx, APP_NAME, &f_title, D2D_RECT_F { left: 84.0, top: 18.0, right: w - 110.0, bottom: 48.0 }, &b_pri);
     draw_text(
         ctx,
-        &format!("v{APP_VERSION} · {}", lang.pick("Setup Wizard", "Kurulum Sihirbazı")),
+        &format!("v{APP_VERSION}"),
         &f_body,
         D2D_RECT_F { left: 84.0, top: 44.0, right: w - 110.0, bottom: 66.0 },
         &b_sec,
@@ -1701,11 +1901,11 @@ fn render_setup(app: &mut SetupApp) -> Result<()> {
     let lang_hov = app.hovered == Some(Action::ToggleLang);
     unsafe {
         ctx.FillRoundedRectangle(
-            &D2D1_ROUNDED_RECT { rect: lang_rect, radiusX: 6.0, radiusY: 6.0 },
+            &D2D1_ROUNDED_RECT { rect: lang_rect, radiusX: 13.0, radiusY: 13.0 },
             if lang_hov { &b_btn_hov } else { &b_btn },
         );
         ctx.DrawRoundedRectangle(
-            &D2D1_ROUNDED_RECT { rect: lang_rect, radiusX: 6.0, radiusY: 6.0 },
+            &D2D1_ROUNDED_RECT { rect: lang_rect, radiusX: 13.0, radiusY: 13.0 },
             &b_border,
             1.0,
             None,
@@ -1714,15 +1914,15 @@ fn render_setup(app: &mut SetupApp) -> Result<()> {
     draw_text(ctx, if lang == Lang::Tr { "TR / EN" } else { "EN / TR" }, &f_btn, lang_rect, &b_pri);
     app.hits.push((lang_rect, Action::ToggleLang));
 
-    // Main card container
+    // Main frosted squircle card container
     let card_rect = D2D_RECT_F { left: 26.0, top: 84.0, right: w - 26.0, bottom: h - 78.0 };
     unsafe {
         ctx.FillRoundedRectangle(
-            &D2D1_ROUNDED_RECT { rect: card_rect, radiusX: 12.0, radiusY: 12.0 },
+            &D2D1_ROUNDED_RECT { rect: card_rect, radiusX: 24.0, radiusY: 24.0 },
             &b_card,
         );
         ctx.DrawRoundedRectangle(
-            &D2D1_ROUNDED_RECT { rect: card_rect, radiusX: 12.0, radiusY: 12.0 },
+            &D2D1_ROUNDED_RECT { rect: card_rect, radiusX: 24.0, radiusY: 24.0 },
             &b_border,
             1.0,
             None,
@@ -1793,12 +1993,12 @@ fn render_setup(app: &mut SetupApp) -> Result<()> {
         };
         unsafe {
             ctx.FillRoundedRectangle(
-                &D2D1_ROUNDED_RECT { rect, radiusX: 7.0, radiusY: 7.0 },
+                &D2D1_ROUNDED_RECT { rect, radiusX: 14.0, radiusY: 14.0 },
                 fill,
             );
             if !primary && !danger {
                 ctx.DrawRoundedRectangle(
-                    &D2D1_ROUNDED_RECT { rect, radiusX: 7.0, radiusY: 7.0 },
+                    &D2D1_ROUNDED_RECT { rect, radiusX: 14.0, radiusY: 14.0 },
                     &b_border,
                     1.0,
                     None,
@@ -1812,40 +2012,34 @@ fn render_setup(app: &mut SetupApp) -> Result<()> {
     match app.page {
         Page::Install => {
             let desc = if app.existing_dir.is_some() {
-                lang.pick(
-                    "Catget is already installed. Update it in place while keeping your config and lyrics cache.",
-                    "Catget zaten kurulu. Ayarların ve şarkı sözü önbelleğin korunarak güncellenecek.",
-                )
+                lang.pick("Update ready.", "Güncelleme hazır.")
             } else {
-                lang.pick(
-                    "Lightweight native Windows 10/11 Liquid Glass Weather & Music taskbar widgets. Available directly from Windows Search after setup.",
-                    "Hafif ve yerel Windows 10/11 Spotify & Hava Durumu görev çubuğu widget'ları. Kurulumdan sonra Windows Arama'dan doğrudan açılabilir.",
-                )
+                lang.pick("Ready to install.", "Kuruluma hazır.")
             };
-            draw_text(ctx, desc, &f_sub, D2D_RECT_F { left: cl, top: card_rect.top + 16.0, right: cr, bottom: card_rect.top + 58.0 }, &b_sec);
+            draw_text(ctx, desc, &f_sub, D2D_RECT_F { left: cl, top: card_rect.top + 20.0, right: cr, bottom: card_rect.top + 46.0 }, &b_sec);
 
             draw_text(
                 ctx,
-                lang.pick("Installation folder", "Kurulum klasörü"),
+                lang.pick("Folder", "Klasör"),
                 &f_label,
-                D2D_RECT_F { left: cl, top: card_rect.top + 68.0, right: cr, bottom: card_rect.top + 88.0 },
+                D2D_RECT_F { left: cl, top: card_rect.top + 60.0, right: cr, bottom: card_rect.top + 80.0 },
                 &b_pri,
             );
 
-            let path_r = D2D_RECT_F { left: cl, top: card_rect.top + 92.0, right: cr - 96.0, bottom: card_rect.top + 124.0 };
-            let browse_r = D2D_RECT_F { left: cr - 88.0, top: card_rect.top + 92.0, right: cr, bottom: card_rect.top + 124.0 };
+            let path_r = D2D_RECT_F { left: cl, top: card_rect.top + 86.0, right: cr - 96.0, bottom: card_rect.top + 120.0 };
+            let browse_r = D2D_RECT_F { left: cr - 88.0, top: card_rect.top + 86.0, right: cr, bottom: card_rect.top + 120.0 };
             unsafe {
-                ctx.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: path_r, radiusX: 6.0, radiusY: 6.0 }, &b_btn);
-                ctx.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: path_r, radiusX: 6.0, radiusY: 6.0 }, &b_border, 1.0, None);
+                ctx.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: path_r, radiusX: 12.0, radiusY: 12.0 }, &b_btn);
+                ctx.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: path_r, radiusX: 12.0, radiusY: 12.0 }, &b_border, 1.0, None);
             }
             let dir_str = app.install_dir.to_string_lossy().to_string();
-            draw_text(ctx, &dir_str, &f_body, D2D_RECT_F { left: path_r.left + 10.0, right: path_r.right - 10.0, ..path_r }, &b_pri);
-            draw_button(browse_r, lang.pick("Browse...", "Gözat..."), false, false, Action::BrowseDir, &mut app.hits);
+            draw_text(ctx, &dir_str, &f_body, D2D_RECT_F { left: path_r.left + 12.0, right: path_r.right - 12.0, ..path_r }, &b_pri);
+            draw_button(browse_r, lang.pick("Browse", "Gözat"), false, false, Action::BrowseDir, &mut app.hits);
 
-            let y0 = card_rect.top + 142.0;
+            let y0 = card_rect.top + 140.0;
             draw_checkbox(y0, app.enable_startup, lang.pick("Start with Windows", "Windows ile başlat"), Action::ToggleStartup, &mut app.hits);
-            draw_checkbox(y0 + 34.0, app.desktop_shortcut, lang.pick("Create Desktop shortcut", "Masaüstü kısayolu oluştur"), Action::ToggleDesktop, &mut app.hits);
-            draw_checkbox(y0 + 68.0, app.launch_after_install, lang.pick("Launch after installation", "Kurulumdan sonra başlat"), Action::ToggleLaunch, &mut app.hits);
+            draw_checkbox(y0 + 34.0, app.desktop_shortcut, lang.pick("Desktop shortcut", "Masaüstü kısayolu"), Action::ToggleDesktop, &mut app.hits);
+            draw_checkbox(y0 + 68.0, app.launch_after_install, lang.pick("Launch after setup", "Kurulumdan sonra başlat"), Action::ToggleLaunch, &mut app.hits);
 
             // Footer buttons
             if app.existing_dir.is_some() {
@@ -1954,24 +2148,16 @@ fn render_setup(app: &mut SetupApp) -> Result<()> {
             let f_center_title = app.gfx.text_fmt(17.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER, false)?;
             let f_center_sub = app.gfx.text_fmt(12.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_CENTER, true)?;
             let (title_s, sub_s) = if let Some(err) = app.last_error.as_deref() {
-                (lang.pick("Operation failed", "İşlem başarısız"), err.to_string())
+                (lang.pick("Failed", "Başarısız"), err.to_string())
             } else if app.last_done_uninstall {
                 (
-                    lang.pick("Uninstall complete", "Kaldırma tamamlandı"),
-                    lang.pick(
-                        "Catget has been removed from this PC.",
-                        "Catget bu bilgisayardan kaldırıldı.",
-                    )
-                    .to_string(),
+                    lang.pick("Removed", "Kaldırıldı"),
+                    String::new(),
                 )
             } else {
                 (
-                    lang.pick("You're all set!", "Kurulum tamamlandı!"),
-                    lang.pick(
-                        "Search 'Catget' in Windows Search anytime to open Settings.",
-                        "Ayarları açmak için istediğin zaman Windows Arama'da 'Catget' yazabilirsin.",
-                    )
-                    .to_string(),
+                    lang.pick("Done", "Tamamlandı"),
+                    String::new(),
                 )
             };
             draw_text(ctx, title_s, &f_center_title, D2D_RECT_F { left: cl, top: card_rect.top + 114.0, right: cr, bottom: card_rect.top + 144.0 }, &b_pri);
@@ -2588,6 +2774,29 @@ mod tests {
         let v2 = b"second longer payload version 12345";
         write_file_atomic(&target, v2).unwrap();
         verify_written_file(&target, v2, Some(&sha256_hex(v2))).unwrap();
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clean_stale_install_files_removes_legacy_files_and_old_settings() {
+        let dir = std::env::temp_dir().join("catget_stale_cleanup_test");
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join(SETTINGS_DIR_NAME)).unwrap();
+
+        fs::write(dir.join(APP_EXE_NAME), b"keep-app").unwrap();
+        fs::write(dir.join("uninstall.exe"), b"keep-uninst").unwrap();
+        fs::write(dir.join("WebView2Loader.dll"), b"stale-wv2").unwrap();
+        fs::write(dir.join("old_junk.dll"), b"stale-dll").unwrap();
+        fs::write(dir.join(SETTINGS_DIR_NAME).join("stale.dll"), b"stale-settings").unwrap();
+
+        let removed = clean_stale_install_files(&dir).unwrap();
+        assert!(removed >= 3);
+        assert!(dir.join(APP_EXE_NAME).is_file());
+        assert!(dir.join("uninstall.exe").is_file());
+        assert!(!dir.join("WebView2Loader.dll").exists());
+        assert!(!dir.join("old_junk.dll").exists());
+        assert!(!dir.join(SETTINGS_DIR_NAME).exists());
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Page
+    x:Class="Catget.Settings.Pages.MusicPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:controls="using:Catget.Settings.Controls">
+
+    <ScrollViewer Padding="16,8,16,24" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" HorizontalScrollMode="Disabled">
+        <StackPanel Spacing="16" HorizontalAlignment="Stretch">
+            <StackPanel.ChildrenTransitions>
+                <RepositionThemeTransition />
+            </StackPanel.ChildrenTransitions>
+
+            <controls:LiveWidgetPreviewCard x:Name="PreviewCard" />
+
+            <!-- Playback -->
+            <StackPanel Spacing="3">
+                <Grid Margin="0,4,0,4">
+                    <TextBlock x:Name="PlaybackHeader" Style="{StaticResource BodyStrongTextBlockStyle}" Text="Playback" VerticalAlignment="Center" />
+                    <Button x:Name="ResyncBtn" HorizontalAlignment="Right" Content="Re-sync" Click="OnResyncClick" />
+                </Grid>
+
+                <controls:SettingsCard x:Name="EnabledCard" Glyph="&#xE8D6;" Header="Enabled">
+                    <ToggleSwitch x:Name="EnabledToggle" OffContent="" OnContent="" MinWidth="0" Toggled="OnEnabledToggled" />
+                </controls:SettingsCard>
+
+                <controls:SettingsCard x:Name="LyricsCard" Glyph="&#xE8C1;" Header="Lyrics">
+                    <ToggleSwitch x:Name="LyricsToggle" OffContent="" OnContent="" MinWidth="0" Toggled="OnLyricsToggled" />
+                </controls:SettingsCard>
+
+                <controls:SettingsCard x:Name="SideCard" Glyph="&#xE8AB;" Header="Side">
+                    <ComboBox x:Name="SideCombo" MinWidth="120" SelectionChanged="OnSideChanged">
+                        <ComboBoxItem x:Name="SideLeft" Content="Left" Tag="left" />
+                        <ComboBoxItem x:Name="SideRight" Content="Right" Tag="right" />
+                    </ComboBox>
+                </controls:SettingsCard>
+            </StackPanel>
+
+            <!-- Media & EQ -->
+            <StackPanel Spacing="3">
+                <TextBlock x:Name="MediaHeader" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,4,0,4" Text="Media &amp; Visualizer" />
+
+                <controls:SettingsCard x:Name="PlayerCard" Glyph="&#xE768;" Header="Media source">
+                    <ComboBox x:Name="PlayerCombo" MinWidth="150" SelectionChanged="OnPlayerChanged">
+                        <ComboBoxItem Content="Spotify" Tag="spotify_only" />
+                        <ComboBoxItem x:Name="PlayerAny" Content="Any app" Tag="any" />
+                        <ComboBoxItem x:Name="PlayerCustom" Content="Custom" Tag="custom" />
+                    </ComboBox>
+                </controls:SettingsCard>
+
+                <Border
+                    x:Name="CustomFilterPanel"
+                    Visibility="Collapsed"
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="4"
+                    Padding="16,12">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="FilterBox" Grid.Column="0" PlaceholderText="spotify, vlc.exe..." KeyDown="OnFilterKeyDown" />
+                            <Button x:Name="FilterApplyBtn" Grid.Column="1" Content="Apply" Style="{StaticResource AccentButtonStyle}" Click="OnFilterApplyClick" />
+                        </Grid>
+                        <StackPanel x:Name="MediaChipsPanel" Orientation="Horizontal" Spacing="6" />
+                    </StackPanel>
+                </Border>
+
+                <Border
+                    Background="{ThemeResource CardBackgroundFillColorDefaultBrush}"
+                    BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+                    BorderThickness="1"
+                    CornerRadius="4"
+                    Padding="16,12">
+                    <StackPanel Spacing="10">
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name="EqLabel" Grid.Column="0" Style="{StaticResource BodyTextBlockStyle}" Text="Visualizer audio source" VerticalAlignment="Center" />
+                            <ComboBox x:Name="EqCombo" Grid.Column="1" MinWidth="190" SelectionChanged="OnEqComboChanged" />
+                            <Button x:Name="RefreshAudioBtn" Grid.Column="2" Content="&#xE72C;" FontFamily="{ThemeResource SymbolThemeFontFamily}" Click="OnRefreshAudioClick" />
+                        </Grid>
+                        <Grid ColumnSpacing="8">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <TextBox x:Name="EqDraftBox" Grid.Column="0" PlaceholderText="spotify.exe" KeyDown="OnEqDraftKeyDown" />
+                            <Button x:Name="EqApplyBtn" Grid.Column="1" Content="Apply" Style="{StaticResource AccentButtonStyle}" Click="OnEqApplyClick" />
+                        </Grid>
+                    </StackPanel>
+                </Border>
+            </StackPanel>
+
+            <!-- Surface -->
+            <StackPanel Spacing="3">
+                <TextBlock x:Name="SurfaceHeader" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,4,0,4" Text="Surface" />
+
+                <controls:SettingsCard x:Name="BgCard" Glyph="&#xE81E;" Header="Background fill">
+                    <ToggleSwitch x:Name="BgToggle" OffContent="" OnContent="" MinWidth="0" Toggled="OnBgToggled" />
+                </controls:SettingsCard>
+
+                <controls:SettingsCard x:Name="BorderCard" Glyph="&#xE739;" Header="Border">
+                    <ToggleSwitch x:Name="BorderToggle" OffContent="" OnContent="" MinWidth="0" Toggled="OnBorderToggled" />
+                </controls:SettingsCard>
+            </StackPanel>
+
+            <!-- Advanced Expander -->
+            <Expander x:Name="AdvancedExpander" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Padding="0">
+                <Expander.Header>
+                    <StackPanel Orientation="Horizontal" Spacing="12" Margin="0,4">
+                        <FontIcon Glyph="&#xE9E9;" FontSize="18" VerticalAlignment="Center" />
+                        <TextBlock x:Name="AdvancedHeader" Text="Advanced" Style="{StaticResource BodyTextBlockStyle}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Expander.Header>
+
+                <StackPanel Spacing="0">
+                    <controls:SettingsCard x:Name="PresetCard" IsInnerRow="True" Header="Advanced preset">
+                        <Button x:Name="PresetBtn" Content="Custom" Click="OnPresetClick" />
+                    </controls:SettingsCard>
+                    <controls:SettingsSliderCard x:Name="LyricOffsetSlider" IsInnerRow="True" Minimum="-1000" Maximum="1000" StepFrequency="25" ValueDragging="OnOffsetDrag" ValueCommitted="OnOffsetCommit" />
+                    <controls:SettingsSliderCard x:Name="ArtSizeSlider" IsInnerRow="True" Minimum="16" Maximum="38" StepFrequency="1" ValueDragging="OnArtDrag" ValueCommitted="OnArtCommit" />
+                    <controls:SettingsSliderCard x:Name="LyricsWidthSlider" IsInnerRow="True" Minimum="0" Maximum="480" StepFrequency="4" ValueDragging="OnLyricsWidthDrag" ValueCommitted="OnLyricsWidthCommit" />
+                    <controls:SettingsSliderCard x:Name="XSlider" IsInnerRow="True" Minimum="-1200" Maximum="1200" StepFrequency="1" ValueDragging="OnXDrag" ValueCommitted="OnXCommit" />
+                    <controls:SettingsSliderCard x:Name="WidthSlider" IsInnerRow="True" Minimum="48" Maximum="520" StepFrequency="1" ValueDragging="OnWidthDrag" ValueCommitted="OnWidthCommit" />
+                    <controls:SettingsSliderCard x:Name="ScaleSlider" IsInnerRow="True" Minimum="0.75" Maximum="1.5" StepFrequency="0.01" ValueDragging="OnScaleDrag" ValueCommitted="OnScaleCommit" />
+                    <controls:SettingsSliderCard x:Name="PaddingSlider" IsInnerRow="True" Minimum="4" Maximum="20" StepFrequency="1" ValueDragging="OnPaddingDrag" ValueCommitted="OnPaddingCommit" />
+                    <controls:SettingsSliderCard x:Name="FontSlider" IsInnerRow="True" Minimum="9.5" Maximum="16" StepFrequency="0.5" ValueDragging="OnFontDrag" ValueCommitted="OnFontCommit" />
+                </StackPanel>
+            </Expander>
+
+        </StackPanel>
+    </ScrollViewer>
+</Page>

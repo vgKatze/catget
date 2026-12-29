@@ -1,17 +1,18 @@
 use crate::app::{AppState, EditZone, WidgetKind};
+use crate::i18n;
 use crate::media::audio_viz::AudioVizSnapshot;
 use crate::media::timeline::PlaybackStatus;
 use crate::platform::taskbar::AdjacencySide;
 use crate::platform::theme::ThemePalette;
 use crate::ui::animation::{
-    lerp_color, mul_matrix3x2, scale_around_matrix, SpringConfig, SpringValue,
+    mul_matrix3x2, scale_around_matrix, SpringConfig, SpringValue,
 };
 use crate::ui::color_extract::{DynamicMusicPalette, DynamicWeatherPalette};
 use crate::ui::icons::{
     draw_music_art_placeholder_cached, draw_paused_badge_alpha_cached,
     draw_weather_condition_cached,
 };
-use crate::ui::ios_glass::{
+use crate::ui::fluent_surface::{
     album_art_radius, draw_coupled_glass_pill, inset_rect, taskbar_pill_radius, CapsuleCoupling,
 };
 use crate::ui::renderer::{draw_rounded_bitmap_cached, GraphicsContext, WidgetSurface};
@@ -40,9 +41,8 @@ pub struct ActiveTaskbarLyric {
     pub outgoing: Option<(String, f32, f32)>, // (text, alpha, dy_dip)
 }
 
-/// Per-widget spring state for `whileHover`, `whileTap`, album-art pop,
-/// rolling temperature transitions, edit-mode badge pop-in, and Dynamic Island coupling.
-#[derive(Debug, Clone)]
+/// Per-widget spring state for hover, tap, album-art pop, rolling temperature transitions,
+/// edit-mode badge pop-in, and adjacent coupling.
 pub struct TaskbarWidgetMotion {
     pub hover: SpringValue,
     pub press: SpringValue,
@@ -194,48 +194,8 @@ impl TaskbarWidgetMotion {
     }
 }
 
-/// Renders the requested widget. Returns `(lyric_overflowed, motion_animating)`.
-#[allow(clippy::too_many_arguments, dead_code)]
-pub fn render_widget(
-    gfx: &GraphicsContext,
-    surface: &WidgetSurface,
-    state: &AppState,
-    kind: WidgetKind,
-    album_art: Option<&ID2D1Bitmap1>,
-    prev_album_art: Option<&ID2D1Bitmap1>,
-    art_crossfade: f32,
-    active_lyric: Option<&ActiveTaskbarLyric>,
-    audio_viz: AudioVizSnapshot,
-    music_palette: Option<&DynamicMusicPalette>,
-    weather_palette: Option<&DynamicWeatherPalette>,
-    adjacency: AdjacencySide,
-    neighbor_active: bool,
-    self_flyout_open: bool,
-    motion: &mut TaskbarWidgetMotion,
-    dt_secs: f32,
-) -> Result<(bool, bool)> {
-    render_widget_opt(
-        gfx,
-        surface,
-        state,
-        kind,
-        album_art,
-        prev_album_art,
-        art_crossfade,
-        active_lyric,
-        audio_viz,
-        music_palette,
-        weather_palette,
-        adjacency,
-        neighbor_active,
-        self_flyout_open,
-        motion,
-        dt_secs,
-        true,
-    )
-}
-
-/// Renders the requested widget with optional deferred DirectComposition `Commit()`.
+/// Renders the requested widget with optional deferred DirectComposition `Commit()`
+/// and optional adjacent taskbar strip capture for live GPU `liquid-rust` refraction.
 #[allow(clippy::too_many_arguments)]
 pub fn render_widget_opt(
     gfx: &GraphicsContext,
@@ -258,7 +218,7 @@ pub fn render_widget_opt(
 ) -> Result<(bool, bool)> {
     let ctx = &surface.d2d_context;
     let (w, h) = surface.size_dip();
-    let palette = ThemePalette::for_theme(state.theme);
+    let palette = ThemePalette::for_theme_with_accent(state.theme, state.windows_accent);
     let hovered = state.is_hovered(kind);
     motion.set_hovered(hovered && !state.move_mode);
     motion.set_neighbor_coupling(neighbor_active && !state.move_mode, self_flyout_open && !state.move_mode, adjacency);
@@ -348,51 +308,38 @@ pub fn render_widget_opt(
     };
 
     let bg_opacity = state.config.general.opacity.clamp(0.0, 1.0);
+
     match kind {
         WidgetKind::Weather => {
             let show_bg = state.config.weather.show_background && bg_opacity > 0.005;
             let show_border = state.config.weather.show_border;
             if state.move_mode {
                 draw_edit_mode_chrome(&surface.cache, ctx, w, h, state, kind);
-            } else if let Some(wp) = weather_palette {
-                let raw_bg = lerp_color(wp.bg_tint, wp.hover_tint, hover_t.max(active_t * 0.7));
-                let bg_col = D2D1_COLOR_F {
-                    a: raw_bg.a * bg_opacity,
-                    ..raw_bg
-                };
-                let bg_opt = if show_bg && (bg_col.a > 0.005 || hover_t > 0.01) {
-                    Some(bg_col)
+            } else if show_bg || show_border {
+                let energy = hover_t.max(active_t * 0.85);
+                let (ar, ag, ab) = state.windows_accent;
+                let fill = if is_dark {
+                    D2D1_COLOR_F {
+                        r: (0.05 + ar * 0.05).clamp(0.0, 1.0),
+                        g: (0.055 + ag * 0.05).clamp(0.0, 1.0),
+                        b: (0.07 + ab * 0.06).clamp(0.0, 1.0),
+                        a: (0.36 + 0.14 * energy) * bg_opacity,
+                    }
                 } else {
-                    None
-                };
-                if bg_opt.is_some() || show_border {
-                    draw_coupled_glass_pill(
-                        ctx,
-                        &surface.cache,
-                        pill_rect,
-                        bg_opt,
-                        Some(wp.border_tint),
-                        Some(wp.accent),
-                        show_border,
-                        hover_t,
-                        neighbor_t,
-                        active_t,
-                        coupling,
-                        is_dark,
-                    );
-                }
-            } else if (hover_t > 0.01 || active_t > 0.01) && (show_bg || show_border) {
-                let bg = D2D1_COLOR_F {
-                    a: palette.hover_bg.a * hover_t.max(active_t) * bg_opacity,
-                    ..palette.hover_bg
+                    D2D1_COLOR_F {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: (0.42 + 0.28 * energy) * bg_opacity,
+                    }
                 };
                 draw_coupled_glass_pill(
                     ctx,
                     &surface.cache,
                     pill_rect,
-                    show_bg.then_some(bg),
-                    None,
-                    None,
+                    show_bg.then_some(fill),
+                    Some(palette.card_border),
+                    Some(palette.accent_bg),
                     show_border,
                     hover_t,
                     neighbor_t,
@@ -421,45 +368,31 @@ pub fn render_widget_opt(
             let show_border = state.config.music.show_border;
             if state.move_mode {
                 draw_edit_mode_chrome(&surface.cache, ctx, w, h, state, kind);
-            } else if let Some(mp) = music_palette.filter(|_| state.media.active) {
-                let raw_bg = lerp_color(mp.bg_tint, mp.hover_tint, hover_t.max(active_t * 0.7));
-                let bg_col = D2D1_COLOR_F {
-                    a: raw_bg.a * bg_opacity,
-                    ..raw_bg
-                };
-                let bg_opt = if show_bg && (bg_col.a > 0.005 || hover_t > 0.01) {
-                    Some(bg_col)
+            } else if show_bg || show_border {
+                let energy = hover_t.max(active_t * 0.85);
+                let (ar, ag, ab) = state.windows_accent;
+                let fill = if is_dark {
+                    D2D1_COLOR_F {
+                        r: (0.05 + ar * 0.05).clamp(0.0, 1.0),
+                        g: (0.055 + ag * 0.05).clamp(0.0, 1.0),
+                        b: (0.07 + ab * 0.06).clamp(0.0, 1.0),
+                        a: (0.36 + 0.14 * energy) * bg_opacity,
+                    }
                 } else {
-                    None
-                };
-                if bg_opt.is_some() || show_border {
-                    draw_coupled_glass_pill(
-                        ctx,
-                        &surface.cache,
-                        pill_rect,
-                        bg_opt,
-                        Some(mp.border_tint),
-                        Some(mp.accent),
-                        show_border,
-                        hover_t,
-                        neighbor_t,
-                        active_t,
-                        coupling,
-                        is_dark,
-                    );
-                }
-            } else if (hover_t > 0.01 || active_t > 0.01) && (show_bg || show_border) {
-                let bg = D2D1_COLOR_F {
-                    a: palette.hover_bg.a * hover_t.max(active_t) * bg_opacity,
-                    ..palette.hover_bg
+                    D2D1_COLOR_F {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: (0.42 + 0.28 * energy) * bg_opacity,
+                    }
                 };
                 draw_coupled_glass_pill(
                     ctx,
                     &surface.cache,
                     pill_rect,
-                    show_bg.then_some(bg),
-                    None,
-                    None,
+                    show_bg.then_some(fill),
+                    Some(palette.card_border),
+                    Some(palette.accent_bg),
                     show_border,
                     hover_t,
                     neighbor_t,
@@ -509,7 +442,7 @@ fn draw_edit_mode_chrome(
     state: &AppState,
     kind: WidgetKind,
 ) {
-    let (ar, ag, ab) = (0.04_f32, 0.52_f32, 1.0_f32); // iOS systemBlue edit outline
+    let (ar, ag, ab) = state.windows_accent; // Fluent 2 system accent edit outline
     let active_zone = state
         .active_edit
         .filter(|(k, _)| *k == kind)
@@ -1243,7 +1176,7 @@ fn draw_music_widget(
             )?;
 
             let meta = if is_paused {
-                format!("Paused · {title}")
+                format!("{} · {title}", i18n::music_paused(state.config.general.language))
             } else if artist.is_empty() {
                 title.to_string()
             } else {
@@ -1293,7 +1226,7 @@ fn draw_music_widget(
         let secondary_brush = surface.cache.borrow_mut().solid(ctx, palette.text_secondary)?;
 
         let subtitle_text = if is_paused {
-            format!("Paused · {artist}")
+            format!("{} · {artist}", i18n::music_paused(state.config.general.language))
         } else {
             artist.to_string()
         };

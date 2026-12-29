@@ -1,4 +1,3 @@
-use crate::ui::animation::{solve_spring_step, SpringConfig};
 use anyhow::{Context, Result};
 use std::mem::size_of;
 use windows::core::{implement, Interface, GUID, HSTRING, PCWSTR};
@@ -24,9 +23,8 @@ use windows::Win32::System::WinRT::{
     CreateDispatcherQueueController, DispatcherQueueOptions, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT,
 };
 
-const FROST_BLUR_SIGMA: f32 = 24.0;
-const FROST_SATURATION: f32 = 1.32;
-const SPRING_KEYFRAMES: usize = 24;
+const FROST_BLUR_SIGMA: f32 = 26.0;
+const FROST_SATURATION: f32 = 1.36;
 
 #[implement(IGraphicsEffect, IGraphicsEffectSource, IGraphicsEffectD2D1Interop)]
 struct GaussianBlurDesc {
@@ -443,123 +441,4 @@ impl FrostedFlyoutVisuals {
         Ok(())
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn animate_spring(
-        &self,
-        start_opacity: f32,
-        end_opacity: f32,
-        start_scale: f32,
-        end_scale: f32,
-        pivot_x_px: f32,
-        pivot_y_px: f32,
-        start_dy_px: f32,
-        end_dy_px: f32,
-        spring: SpringConfig,
-    ) -> Result<()> {
-        self.animate_morph(
-            start_opacity,
-            end_opacity,
-            start_scale,
-            end_scale,
-            start_scale,
-            end_scale,
-            pivot_x_px,
-            pivot_y_px,
-            0.0,
-            0.0,
-            start_dy_px,
-            end_dy_px,
-            spring,
-            0.14,
-            0.50,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn animate_morph(
-        &self,
-        start_opacity: f32,
-        end_opacity: f32,
-        start_sx: f32,
-        end_sx: f32,
-        start_sy: f32,
-        end_sy: f32,
-        pivot_x_px: f32,
-        pivot_y_px: f32,
-        start_dx_px: f32,
-        end_dx_px: f32,
-        start_dy_px: f32,
-        end_dy_px: f32,
-        spring: SpringConfig,
-        opacity_secs: f32,
-        total_secs: f32,
-    ) -> Result<()> {
-        let total = total_secs.max(0.08);
-        let op_dur = opacity_secs.max(0.04);
-        let total_span = TimeSpan {
-            Duration: (total as f64 * 10_000_000.0).round() as i64,
-        };
-        let op_span = TimeSpan {
-            Duration: (op_dur as f64 * 10_000_000.0).round() as i64,
-        };
-        let linear = self.compositor.CreateLinearEasingFunction()?;
-        let op_easing = if end_opacity >= start_opacity {
-            self.compositor.CreateCubicBezierEasingFunction(
-                Vector2 { X: 0.22, Y: 1.0 },
-                Vector2 { X: 0.36, Y: 1.0 },
-            )?
-        } else {
-            self.compositor.CreateCubicBezierEasingFunction(
-                Vector2 { X: 0.40, Y: 0.0 },
-                Vector2 { X: 1.0, Y: 1.0 },
-            )?
-        };
-
-        self.root.SetCenterPoint(Vector3 {
-            X: pivot_x_px,
-            Y: pivot_y_px,
-            Z: 0.0,
-        })?;
-
-        let op_anim = self.compositor.CreateScalarKeyFrameAnimation()?;
-        op_anim.SetDuration(op_span)?;
-        op_anim.InsertKeyFrameWithEasingFunction(0.0, start_opacity.clamp(0.0, 1.0), &op_easing)?;
-        op_anim.InsertKeyFrameWithEasingFunction(1.0, end_opacity.clamp(0.0, 1.0), &op_easing)?;
-
-        let sc_anim = self.compositor.CreateVector3KeyFrameAnimation()?;
-        sc_anim.SetDuration(total_span)?;
-        let off_anim = self.compositor.CreateVector3KeyFrameAnimation()?;
-        off_anim.SetDuration(total_span)?;
-
-        let sx0 = start_sx.clamp(0.5, 1.5);
-        let sx1 = end_sx.clamp(0.5, 1.5);
-        let sy0 = start_sy.clamp(0.5, 1.5);
-        let sy1 = end_sy.clamp(0.5, 1.5);
-
-        for i in 0..SPRING_KEYFRAMES {
-            let k = i as f32 / SPRING_KEYFRAMES as f32;
-            let tk = k * total;
-            let (sx, _) = solve_spring_step(sx0, 0.0, sx1, spring, tk);
-            let (sy, _) = solve_spring_step(sy0, 0.0, sy1, spring, tk);
-            let (dx, _) = solve_spring_step(start_dx_px, 0.0, end_dx_px, spring, tk);
-            let (dy, _) = solve_spring_step(start_dy_px, 0.0, end_dy_px, spring, tk);
-            sc_anim.InsertKeyFrameWithEasingFunction(k, Vector3 { X: sx, Y: sy, Z: 1.0 }, &linear)?;
-            off_anim.InsertKeyFrameWithEasingFunction(k, Vector3 { X: dx, Y: dy, Z: 0.0 }, &linear)?;
-        }
-        sc_anim.InsertKeyFrameWithEasingFunction(1.0, Vector3 { X: sx1, Y: sy1, Z: 1.0 }, &linear)?;
-        off_anim.InsertKeyFrameWithEasingFunction(
-            1.0,
-            Vector3 {
-                X: end_dx_px,
-                Y: end_dy_px,
-                Z: 0.0,
-            },
-            &linear,
-        )?;
-
-        self.root.StartAnimation(&HSTRING::from("Opacity"), &op_anim)?;
-        self.root.StartAnimation(&HSTRING::from("Scale"), &sc_anim)?;
-        self.root.StartAnimation(&HSTRING::from("Offset"), &off_anim)?;
-        Ok(())
-    }
 }

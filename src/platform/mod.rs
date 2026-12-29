@@ -1,9 +1,8 @@
 pub mod diag;
 pub mod flyout;
 pub mod hooks;
+pub mod settings_host;
 pub mod settings_ipc;
-pub mod settings_webview;
-pub mod settings_win;
 pub mod startup;
 pub mod taskbar;
 pub mod theme;

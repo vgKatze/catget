@@ -27,7 +27,8 @@ if (Test-Path $gitCmd) {
 Push-Location $ProjectRoot
 try {
     $cargoTomlPath = Join-Path $ProjectRoot "Cargo.toml"
-    $pkgJsonPath = Join-Path $ProjectRoot "settings-ui\package.json"
+    $csprojPath = Join-Path $ProjectRoot "settings-winui\Catget.Settings.csproj"
+    $manifestPath = Join-Path $ProjectRoot "settings-winui\app.manifest"
 
     # 1. Cargo.toml surumunu guncelle
     $cargoText = [System.IO.File]::ReadAllText($cargoTomlPath)
@@ -44,31 +45,36 @@ try {
         Write-Host "Cargo.toml guncellendi -> $CleanVersion" -ForegroundColor Cyan
     }
 
-    # 2. settings-ui/package.json surumunu guncelle
-    $pkgText = [System.IO.File]::ReadAllText($pkgJsonPath)
-    $updatedPkg = [regex]::Replace(
-        $pkgText,
-        '(?m)"version"\s*:\s*"[^"]+"',
-        "`"version`": `"$CleanVersion`"",
+    # 2. settings-winui surumunu guncelle
+    $csprojText = [System.IO.File]::ReadAllText($csprojPath)
+    $updatedCsproj = [regex]::Replace(
+        $csprojText,
+        '<Version>[^<]+</Version>',
+        "<Version>$CleanVersion</Version>",
         1
     )
-    if ($updatedPkg -eq $pkgText) {
-        Write-Host "Uyari: settings-ui/package.json zaten $CleanVersion veya version alani bulunamadi." -ForegroundColor Yellow
-    } else {
-        [System.IO.File]::WriteAllText($pkgJsonPath, $updatedPkg, [System.Text.UTF8Encoding]::new($false))
-        Write-Host "settings-ui/package.json guncellendi -> $CleanVersion" -ForegroundColor Cyan
+    if ($updatedCsproj -ne $csprojText) {
+        [System.IO.File]::WriteAllText($csprojPath, $updatedCsproj, [System.Text.UTF8Encoding]::new($false))
+        Write-Host "Catget.Settings.csproj guncellendi -> $CleanVersion" -ForegroundColor Cyan
     }
 
-    # 3. Settings UI derle
-    Write-Host "Settings UI derleniyor..." -ForegroundColor Cyan
-    Push-Location (Join-Path $ProjectRoot "settings-ui")
-    try {
-        npm run build
-        if ($LASTEXITCODE -ne 0) {
-            throw "settings-ui npm run build basarisiz oldu."
-        }
-    } finally {
-        Pop-Location
+    $manifestText = [System.IO.File]::ReadAllText($manifestPath)
+    $updatedManifest = [regex]::Replace(
+        $manifestText,
+        '(<assemblyIdentity\s+version=")[^"]+(")',
+        "`${1}$CleanVersion.0`${2}",
+        1
+    )
+    if ($updatedManifest -ne $manifestText) {
+        [System.IO.File]::WriteAllText($manifestPath, $updatedManifest, [System.Text.UTF8Encoding]::new($false))
+        Write-Host "settings-winui/app.manifest guncellendi -> $CleanVersion.0" -ForegroundColor Cyan
+    }
+
+    # 3. Native WinUI 3 Settings derle
+    Write-Host "WinUI 3 Settings yayinlaniyor..." -ForegroundColor Cyan
+    dotnet publish $csprojPath -c Release -r win-x64 --no-self-contained -o (Join-Path $ProjectRoot "settings-winui\publish")
+    if ($LASTEXITCODE -ne 0) {
+        throw "dotnet publish Catget.Settings basarisiz oldu."
     }
 
     # 4. Rust testleri ve Cargo.lock guncellemesi
@@ -86,7 +92,7 @@ try {
 
     # 5. Git commit ve tag
     Write-Host "Git commit ve etiket olusturuluyor ($Tag)..." -ForegroundColor Cyan
-    git add Cargo.toml Cargo.lock settings-ui/package.json
+    git add Cargo.toml Cargo.lock settings-winui/Catget.Settings.csproj settings-winui/app.manifest
     if ($LASTEXITCODE -ne 0) {
         throw "git add basarisiz oldu."
     }

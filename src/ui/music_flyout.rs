@@ -5,9 +5,11 @@ use crate::lyrics::lrclib::LyricsLoadStatus;
 use crate::media::audio_viz::AudioVizSnapshot;
 use crate::media::timeline::{now_winrt_ticks, PlaybackStatus};
 use crate::platform::flyout::{
-    FLYOUT_CORNER_RADIUS, FLYOUT_SHADOW_PAD_DIP, MUSIC_COUPLED_GAP_DIP, MUSIC_MAIN_W_DIP,
+    FLYOUT_SHADOW_PAD_DIP, MUSIC_COUPLED_GAP_DIP, MUSIC_FLYOUT_CORNER_RADIUS, MUSIC_MAIN_W_DIP,
 };
-use crate::platform::theme::{ResolvedTheme, ThemePalette};
+use crate::platform::theme::{
+    ResolvedTheme, ThemePalette, FLUENT_CARD_RADIUS, FLUENT_CONTROL_RADIUS,
+};
 use crate::ui::animation::{
     lerp_color, mul_matrix3x2, scale_around_matrix, SpringConfig, SpringRect, SpringValue,
     StaggerWave,
@@ -18,9 +20,9 @@ use crate::ui::icons::{
     draw_pause_icon_cached, draw_paused_badge_alpha_cached, draw_play_icon_cached,
     draw_prev_icon_cached,
 };
-use crate::ui::ios_glass::{
-    album_art_radius, capsule_radius, draw_click_ripple_cached, draw_flyout_drop_shadow_cached,
-    draw_ios_capsule_button_cached, draw_liquid_glass_rect_cached,
+use crate::ui::fluent_surface::{
+    album_art_radius, capsule_radius, draw_click_ripple_cached, draw_ios_capsule_button_cached,
+    draw_liquid_glass_rect_cached,
 };
 use crate::ui::renderer::{draw_rounded_bitmap_cached, D2DCache, GraphicsContext, WidgetSurface};
 use anyhow::Result;
@@ -149,11 +151,11 @@ impl Default for MusicFlyoutState {
 }
 
 impl MusicFlyoutState {
-    #[allow(dead_code)]
-    pub fn on_open(&mut self, _now: Instant) {
-        // Popup open transition runs entirely in dwm.exe via DComp hardware spring animation
-        // to avoid 4 full-window offscreen PushLayer/PopLayer passes per frame on open.
-    }
+    pub fn on_pointer_move(&mut self, _x_dip: f32, _y_dip: f32, _w: f32) {}
+
+    pub fn on_pointer_down(&mut self, _x_dip: f32, _y_dip: f32) {}
+
+    pub fn on_pointer_up(&mut self) {}
 
     pub fn is_animating(&self, now: Instant) -> bool {
         self.open_stagger.is_animating(4, now)
@@ -316,40 +318,6 @@ pub fn format_duration_ms(ms: u64) -> String {
     format!("{mins}:{secs:02}")
 }
 
-/// Renders the Music flyout. Returns `true` if the synced lyrics smooth scroll is still settling
-/// (so the caller keeps the hardware VSync pacer running until motion lands cleanly).
-#[allow(clippy::too_many_arguments, dead_code)]
-pub fn render_music_flyout(
-    gfx: &GraphicsContext,
-    surface: &WidgetSurface,
-    state: &AppState,
-    flyout: &mut MusicFlyoutState,
-    album_art: Option<&ID2D1Bitmap1>,
-    prev_album_art: Option<&ID2D1Bitmap1>,
-    art_crossfade: f32,
-    backdrop_supported: bool,
-    music_palette: &DynamicMusicPalette,
-    audio_viz: AudioVizSnapshot,
-    anim_secs: f32,
-    dt_secs: f32,
-) -> Result<bool> {
-    render_music_flyout_opt(
-        gfx,
-        surface,
-        state,
-        flyout,
-        album_art,
-        prev_album_art,
-        art_crossfade,
-        backdrop_supported,
-        music_palette,
-        audio_viz,
-        anim_secs,
-        dt_secs,
-        true,
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn render_music_flyout_opt(
     gfx: &GraphicsContext,
@@ -477,7 +445,7 @@ pub fn render_music_flyout_opt(
     let show_wing = total_w > wing_left + 20.0;
     let wing_w = (total_w - wing_left).max(0.0);
     let w = main_w;
-    let palette = ThemePalette::for_theme(state.theme);
+    let palette = ThemePalette::for_theme_with_accent(state.theme, state.windows_accent);
     let lang = state.config.general.language;
     let base_tf = Matrix3x2::translation(bleed, bleed);
 
@@ -507,85 +475,32 @@ pub fn render_music_flyout_opt(
         bottom: h,
     };
 
-    // Soft layered Apple drop shadow inside the transparent bleed margin.
     if FLYOUT_SHADOW_PAD_DIP > 0.0 {
-        draw_flyout_drop_shadow_cached(
-            ctx,
-            &surface.cache,
-            D2D_RECT_F {
-                left: bleed + full_panel_rect.left,
-                top: bleed + full_panel_rect.top,
-                right: bleed + full_panel_rect.right,
-                bottom: bleed + full_panel_rect.bottom,
-            },
-            FLYOUT_CORNER_RADIUS,
-            is_dark,
-        );
-    }
-
-    unsafe {
-        ctx.SetTransform(&base_tf);
-    }
-
-    // Frosted Liquid Glass backdrop matching Settings' Living Liquid Glass readability & contrast.
-    let bg_color = if backdrop_supported {
-        match state.theme {
-            ResolvedTheme::Dark => D2D1_COLOR_F { r: 0.075, g: 0.09, b: 0.13, a: 0.78 },
-            ResolvedTheme::Light => D2D1_COLOR_F { r: 0.95, g: 0.965, b: 0.99, a: 0.82 },
-        }
+        unsafe { ctx.SetTransform(&base_tf) };
     } else {
-        match state.theme {
-            ResolvedTheme::Dark => D2D1_COLOR_F { r: 0.06, g: 0.075, b: 0.11, a: 0.95 },
-            ResolvedTheme::Light => D2D1_COLOR_F { r: 0.95, g: 0.965, b: 0.99, a: 0.97 },
-        }
-    };
-
-    let full_frame = D2D1_ROUNDED_RECT {
-        rect: full_panel_rect,
-        radiusX: FLYOUT_CORNER_RADIUS,
-        radiusY: FLYOUT_CORNER_RADIUS,
-    };
-
-    // Draw unified single-sheet glass backdrop.
-    let bg_brush = surface.cache.borrow_mut().solid(ctx, bg_color)?;
-    unsafe { ctx.FillRoundedRectangle(&full_frame, &bg_brush) };
-
-    // Dynamic ambient album-art gradient glow spanning smoothly across the unified sheet.
-    if state.media.active {
-        let stops = [
-            D2D1_GRADIENT_STOP {
-                position: 0.0,
-                color: music_palette.flyout_glow_top,
-            },
-            D2D1_GRADIENT_STOP {
-                position: 0.42,
-                color: music_palette.flyout_glow_mid,
-            },
-            D2D1_GRADIENT_STOP {
-                position: 0.85,
-                color: D2D1_COLOR_F {
-                    r: music_palette.flyout_glow_mid.r,
-                    g: music_palette.flyout_glow_mid.g,
-                    b: music_palette.flyout_glow_mid.b,
-                    a: 0.0,
-                },
-            },
-        ];
-        let grad_brush_opt = surface
-            .cache
-            .borrow_mut()
-            .linear_gradient(
-                ctx,
-                &stops,
-                D2D_POINT_2F { x: main_w * 0.25, y: 0.0 },
-                D2D_POINT_2F { x: total_w * 0.65, y: h * 0.82 },
-                if is_dark { 0.55 } else { 0.38 },
-            )
-            .ok();
-        if let Some(ref grad_brush) = grad_brush_opt {
-            unsafe { ctx.FillRoundedRectangle(&full_frame, grad_brush) };
-        }
+        unsafe { ctx.SetTransform(&base_tf) };
     }
+
+    // Native Fluent 2 Mica Alt surface fill + crisp 1px hairline border
+    let card_fill = if backdrop_supported {
+        palette.flyout_bg_acrylic
+    } else {
+        palette.flyout_bg_solid
+    };
+    draw_liquid_glass_rect_cached(
+        ctx,
+        Some(&surface.cache),
+        full_panel_rect,
+        MUSIC_FLYOUT_CORNER_RADIUS,
+        Some(card_fill),
+        Some(palette.flyout_border),
+        true,
+        0.0,
+        None,
+        is_dark,
+    );
+
+    let cur_card_rect = full_panel_rect;
 
     let pad = 16.0;
     let inner_w = (w - pad * 2.0).max(10.0);
@@ -1134,7 +1049,11 @@ pub fn render_music_flyout_opt(
         i18n::music_lyrics_off(lang)
     };
     with_rect_scale(ctx, toggle_rect, lyrics_pill_scale, || {
-        let rr = D2D1_ROUNDED_RECT { rect: toggle_rect, radiusX: 14.0, radiusY: 14.0 };
+        let rr = D2D1_ROUNDED_RECT {
+            rect: toggle_rect,
+            radiusX: FLUENT_CONTROL_RADIUS,
+            radiusY: FLUENT_CONTROL_RADIUS,
+        };
         if let Ok(fill_b) = surface.cache.borrow_mut().dynamic_solid(ctx, toggle_col) {
             unsafe { ctx.FillRoundedRectangle(&rr, &fill_b) };
         }
@@ -1172,9 +1091,9 @@ pub fn render_music_flyout_opt(
         bottom: h - pad,
     };
     let lyrics_card_fill = if is_dark {
-        D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.075 }
+        D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.085 }
     } else {
-        D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.62 }
+        D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.56 }
     };
     draw_liquid_glass_rect_cached(
         ctx,
@@ -1183,9 +1102,9 @@ pub fn render_music_flyout_opt(
         16.0,
         Some(lyrics_card_fill),
         Some(if is_dark {
-            D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.14 }
+            D2D1_COLOR_F { r: 1.0, g: 1.0, b: 1.0, a: 0.22 }
         } else {
-            palette.card_border
+            D2D1_COLOR_F { r: 0.08, g: 0.12, b: 0.22, a: 0.14 }
         }),
         true,
         0.0,
@@ -1520,20 +1439,14 @@ pub fn render_music_flyout_opt(
         );
     }
 
-    // ONE crisp outer specular glass rim around the unified card matching DWMWCP_ROUND (8.0 DIP).
+    // Crisp 1px outer hairline border (Fluent 2 flyout card)
     draw_liquid_glass_rect_cached(
         ctx,
         Some(&surface.cache),
-        full_panel_rect,
-        FLYOUT_CORNER_RADIUS,
+        cur_card_rect,
+        MUSIC_FLYOUT_CORNER_RADIUS,
         None,
-        if state.media.active {
-            Some(music_palette.border_tint)
-        } else if !is_dark {
-            Some(palette.flyout_border)
-        } else {
-            None
-        },
+        Some(palette.flyout_border),
         true,
         0.0,
         None,
@@ -1663,7 +1576,7 @@ fn render_audio_wing(
     // 1. Subtle right-side album-accent ambient wash + translucent glass divider seam (single unified sheet).
     let wing_geo_opt = cache
         .borrow_mut()
-        .asymmetric_pill_geo(ctx, wing_rect, 0.0, FLYOUT_CORNER_RADIUS)
+        .asymmetric_pill_geo(ctx, wing_rect, 0.0, MUSIC_FLYOUT_CORNER_RADIUS)
         .ok();
     let ambient_stops = [
         D2D1_GRADIENT_STOP {
@@ -1779,30 +1692,10 @@ fn render_audio_wing(
     let inner_w = inner_r - inner_l;
     let cx = wing_rect.left + wing_w * 0.5;
 
-    // 2. Top Section (y: 14..186): Apple Live Spectrum Visualizer
-    let header_label = match lang {
-        Language::Tr => "SES",
-        Language::En => "AUDIO",
-    };
-    if let Ok(muted_brush) = cache.borrow_mut().solid(ctx, palette.text_muted) {
-        gfx.draw_cached_text(
-            ctx,
-            header_label,
-            9.5,
-            DWRITE_FONT_WEIGHT_SEMI_BOLD,
-            Some(DWRITE_TEXT_ALIGNMENT_LEADING),
-            D2D_RECT_F {
-                left: inner_l,
-                top: 14.0,
-                right: inner_r - 10.0,
-                bottom: 28.0,
-            },
-            &muted_brush,
-        );
-    }
-
+    // 2. Top Section (y: 14..186): Apple Live Spectrum Visualizer (minimal: live bass dot, no text label)
+    let _ = lang;
     let bass_v = flyout.bass_glow.value.clamp(0.0, 1.0);
-    let dot_r = 2.6 + 1.4 * bass_v;
+    let dot_r = 2.8 + 1.4 * bass_v;
     let dot_col = if (audio_viz.active || media_active) && !audio_viz.muted {
         D2D1_COLOR_F {
             r: music_palette.accent.r,
@@ -1822,7 +1715,7 @@ fn render_audio_wing(
         unsafe {
             ctx.FillEllipse(
                 &D2D1_ELLIPSE {
-                    point: D2D_POINT_2F { x: inner_r - 4.0, y: 21.0 },
+                    point: D2D_POINT_2F { x: cx, y: 24.0 },
                     radiusX: dot_r,
                     radiusY: dot_r,
                 },
@@ -1849,8 +1742,8 @@ fn render_audio_wing(
     };
     let stage_rr = D2D1_ROUNDED_RECT {
         rect: stage_rect,
-        radiusX: 14.0,
-        radiusY: 14.0,
+        radiusX: FLUENT_CARD_RADIUS,
+        radiusY: FLUENT_CARD_RADIUS,
     };
     if let Ok(sb) = cache.borrow_mut().solid(ctx, stage_bg) {
         unsafe { ctx.FillRoundedRectangle(&stage_rr, &sb) };

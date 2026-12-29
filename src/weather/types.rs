@@ -66,24 +66,6 @@ pub struct CitySuggestion {
 }
 
 impl CitySuggestion {
-    #[allow(dead_code)]
-    pub fn display_label(&self) -> String {
-        let mut parts: Vec<&str> = vec![self.name.as_str()];
-        if let Some(a1) = self.admin1.as_deref() {
-            let trimmed = a1.trim();
-            if !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case(&self.name) {
-                parts.push(trimmed);
-            }
-        }
-        if let Some(c) = self.country.as_deref() {
-            let trimmed = c.trim();
-            if !trimmed.is_empty() {
-                parts.push(trimmed);
-            }
-        }
-        parts.join(", ")
-    }
-
     pub fn secondary_label(&self) -> String {
         let mut parts: Vec<&str> = Vec::new();
         if let Some(a1) = self.admin1.as_deref() {
@@ -145,14 +127,6 @@ impl WeatherData {
         format!("{}°", self.temperature.round() as i32)
     }
 
-    #[allow(dead_code)]
-    pub fn unit_symbol(&self) -> &'static str {
-        match self.unit {
-            TemperatureUnit::Celsius => "C",
-            TemperatureUnit::Fahrenheit => "F",
-        }
-    }
-
     /// Returns up to `count` upcoming hourly items starting at or after `current_time`'s hour.
     pub fn upcoming_hourly(&self, count: usize) -> Vec<&HourlyForecastItem> {
         let start_idx = if self.current_time.len() >= 13 {
@@ -166,11 +140,6 @@ impl WeatherData {
         };
         self.hourly.iter().skip(start_idx).take(count).collect()
     }
-}
-
-#[allow(dead_code)]
-pub fn format_short_day_label(date_iso: &str, index: usize) -> String {
-    format_short_day_label_loc(date_iso, index, Language::En)
 }
 
 pub fn format_short_day_label_loc(date_iso: &str, index: usize, lang: Language) -> String {
@@ -225,11 +194,6 @@ pub fn format_short_day_label_loc(date_iso: &str, index: usize, lang: Language) 
     date_iso.to_string()
 }
 
-#[allow(dead_code)]
-pub fn wind_compass_label(deg: f32) -> &'static str {
-    wind_compass_label_loc(deg, Language::En)
-}
-
 pub fn wind_compass_label_loc(deg: f32, lang: Language) -> &'static str {
     let norm = ((deg % 360.0) + 360.0) % 360.0;
     let idx = ((norm + 22.5) / 45.0).floor() as usize % 8;
@@ -239,11 +203,6 @@ pub fn wind_compass_label_loc(deg: f32, lang: Language) -> &'static str {
         Language::En => DIRS_EN[idx],
         Language::Tr => DIRS_TR[idx],
     }
-}
-
-#[allow(dead_code)]
-pub fn uv_risk_label(uv: f32) -> &'static str {
-    uv_risk_label_loc(uv, Language::En)
 }
 
 pub fn uv_risk_label_loc(uv: f32, lang: Language) -> &'static str {
@@ -275,11 +234,6 @@ pub fn uv_risk_label_loc(uv: f32, lang: Language) -> &'static str {
             }
         }
     }
-}
-
-#[allow(dead_code)]
-pub fn aqi_category(aqi: u16) -> (&'static str, &'static str) {
-    aqi_category_loc(aqi, Language::En)
 }
 
 pub fn aqi_category_loc(aqi: u16, lang: Language) -> (&'static str, &'static str) {
@@ -319,12 +273,6 @@ pub fn aqi_category_loc(aqi: u16, lang: Language) -> (&'static str, &'static str
             _ => ("Tehlikeli", "Mümkün olduğunca dış mekanda efor sarf etmeyin."),
         },
     }
-}
-
-/// Computes pressure trend label by comparing the latest hourly reading with ~3h ahead/behind.
-#[allow(dead_code)]
-pub fn pressure_trend(weather: &WeatherData) -> &'static str {
-    pressure_trend_loc(weather, Language::En)
 }
 
 pub fn pressure_trend_loc(weather: &WeatherData, lang: Language) -> &'static str {
@@ -616,32 +564,32 @@ mod tests {
 
     #[test]
     fn formats_day_labels() {
-        assert_eq!(format_short_day_label("2026-12-20", 0), "Today");
-        assert_eq!(format_short_day_label("2026-12-21", 1), "Tomorrow");
-        assert_eq!(format_short_day_label("2026-12-22", 2), "Dec 22");
-        assert_eq!(format_short_day_label("2027-01-05", 3), "Jan 5");
+        assert_eq!(format_short_day_label_loc("2026-12-20", 0, Language::En), "Today");
+        assert_eq!(format_short_day_label_loc("2026-12-21", 1, Language::En), "Tomorrow");
+        assert_eq!(format_short_day_label_loc("2026-12-22", 2, Language::En), "Dec 22");
+        assert_eq!(format_short_day_label_loc("2027-01-05", 3, Language::En), "Jan 5");
     }
 
     #[test]
     fn meteorological_helpers_handle_edge_cases() {
-        assert_eq!(wind_compass_label(0.0), "N");
-        assert_eq!(wind_compass_label(90.0), "E");
-        assert_eq!(wind_compass_label(225.0), "SW");
-        assert_eq!(wind_compass_label(-45.0), "NW");
-        assert_eq!(wind_compass_label(359.0), "N");
+        assert_eq!(wind_compass_label_loc(0.0, Language::En), "N");
+        assert_eq!(wind_compass_label_loc(90.0, Language::En), "E");
+        assert_eq!(wind_compass_label_loc(225.0, Language::En), "SW");
+        assert_eq!(wind_compass_label_loc(-45.0, Language::En), "NW");
+        assert_eq!(wind_compass_label_loc(359.0, Language::En), "N");
 
-        assert_eq!(uv_risk_label(1.5), "Low");
-        assert_eq!(uv_risk_label(4.0), "Moderate");
-        assert_eq!(uv_risk_label(7.2), "High");
-        assert_eq!(uv_risk_label(9.0), "Very High");
-        assert_eq!(uv_risk_label(12.0), "Extreme");
+        assert_eq!(uv_risk_label_loc(1.5, Language::En), "Low");
+        assert_eq!(uv_risk_label_loc(4.0, Language::En), "Moderate");
+        assert_eq!(uv_risk_label_loc(7.2, Language::En), "High");
+        assert_eq!(uv_risk_label_loc(9.0, Language::En), "Very High");
+        assert_eq!(uv_risk_label_loc(12.0, Language::En), "Extreme");
 
-        assert_eq!(aqi_category(28).0, "Good");
-        assert_eq!(aqi_category(75).0, "Moderate");
-        assert_eq!(aqi_category(120).0, "Sensitive");
-        assert_eq!(aqi_category(175).0, "Unhealthy");
-        assert_eq!(aqi_category(240).0, "Very Poor");
-        assert_eq!(aqi_category(360).0, "Hazardous");
+        assert_eq!(aqi_category_loc(28, Language::En).0, "Good");
+        assert_eq!(aqi_category_loc(75, Language::En).0, "Moderate");
+        assert_eq!(aqi_category_loc(120, Language::En).0, "Sensitive");
+        assert_eq!(aqi_category_loc(175, Language::En).0, "Unhealthy");
+        assert_eq!(aqi_category_loc(240, Language::En).0, "Very Poor");
+        assert_eq!(aqi_category_loc(360, Language::En).0, "Hazardous");
 
         assert_eq!(parse_hhmm_minutes("2026-12-20T07:35"), Some(455));
         assert_eq!(parse_hhmm_minutes("17:05"), Some(1025));
@@ -674,11 +622,11 @@ mod tests {
             HourlyForecastItem { time: "2026-12-20T13:00".into(), pressure_hpa: 1012.0, ..Default::default() },
             HourlyForecastItem { time: "2026-12-20T14:00".into(), pressure_hpa: 1013.0, ..Default::default() },
         ];
-        assert_eq!(pressure_trend(&w), "Rising");
+        assert_eq!(pressure_trend_loc(&w, Language::En), "Rising");
         w.hourly[3].pressure_hpa = 1007.0;
-        assert_eq!(pressure_trend(&w), "Falling");
+        assert_eq!(pressure_trend_loc(&w, Language::En), "Falling");
         w.hourly[3].pressure_hpa = 1010.5;
-        assert_eq!(pressure_trend(&w), "Steady");
+        assert_eq!(pressure_trend_loc(&w, Language::En), "Steady");
     }
 
     #[test]

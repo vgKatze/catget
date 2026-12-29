@@ -1,11 +1,9 @@
-use crate::ui::animation::{
-    build_dcomp_spring_segments, cubic_ease_in_coeffs, cubic_ease_out_coeffs, SpringConfig,
-};
+use crate::ui::animation::{cubic_ease_in_coeffs, cubic_ease_out_coeffs};
 use crate::ui::frost_backdrop::{FrostCompositor, FrostedFlyoutVisuals};
 use anyhow::{Context, Result};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use windows::core::{w, Interface, PCWSTR};
+use windows::core::{w, Interface};
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -14,16 +12,16 @@ use windows::Win32::Graphics::Direct2D::Common::{
 };
 use windows::Win32::Graphics::Direct2D::{
     D2D1CreateFactory, ID2D1Bitmap1, ID2D1BitmapBrush1, ID2D1Device, ID2D1DeviceContext,
-    ID2D1Factory, ID2D1Factory1, ID2D1GradientStopCollection, ID2D1LinearGradientBrush,
+    ID2D1Factory1, ID2D1GradientStopCollection, ID2D1LinearGradientBrush,
     ID2D1PathGeometry, ID2D1RadialGradientBrush, ID2D1RenderTarget,
-    ID2D1RoundedRectangleGeometry, ID2D1SolidColorBrush, ID2D1StrokeStyle, D2D1_ARC_SEGMENT,
+    ID2D1RoundedRectangleGeometry, ID2D1SolidColorBrush, D2D1_ARC_SEGMENT,
     D2D1_ARC_SIZE_SMALL, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_BITMAP_BRUSH_PROPERTIES1, D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
     D2D1_BITMAP_OPTIONS_NONE, D2D1_BITMAP_OPTIONS_TARGET, D2D1_BITMAP_PROPERTIES1,
-    D2D1_BRUSH_PROPERTIES, D2D1_CAP_STYLE_ROUND, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
+    D2D1_BRUSH_PROPERTIES, D2D1_DEVICE_CONTEXT_OPTIONS_NONE,
     D2D1_DRAW_TEXT_OPTIONS_CLIP, D2D1_EXTEND_MODE_CLAMP, D2D1_FACTORY_TYPE_SINGLE_THREADED,
     D2D1_GAMMA_2_2, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, D2D1_INTERPOLATION_MODE_LINEAR,
-    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES, D2D1_LINE_JOIN_ROUND,
-    D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT, D2D1_STROKE_STYLE_PROPERTIES,
+    D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+    D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES, D2D1_ROUNDED_RECT,
     D2D1_SWEEP_DIRECTION_CLOCKWISE,
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
@@ -511,10 +509,6 @@ pub struct GraphicsContext {
     pub dwrite_factory: IDWriteFactory,
     pub dcomp_device: IDCompositionDevice,
     pub frost: Option<FrostCompositor>,
-    #[allow(dead_code)]
-    pub d2d_factory: ID2D1Factory1,
-    #[allow(dead_code)]
-    pub round_stroke_style: Option<ID2D1StrokeStyle>,
     text_format_cache: RefCell<HashMap<TextFormatKey, IDWriteTextFormat>>,
     text_layout_cache: RefCell<TextLayoutCache>,
     measured_layout_cache: RefCell<MeasuredLayoutCache>,
@@ -561,65 +555,6 @@ pub fn draw_rounded_bitmap_cached(
     Ok(())
 }
 
-/// Draws a rounded-corner bitmap using `ID2D1BitmapBrush1` + `FillRoundedRectangle`.
-#[allow(dead_code)]
-pub fn draw_rounded_bitmap(
-    ctx: &ID2D1DeviceContext,
-    bmp: &ID2D1Bitmap1,
-    rect: D2D_RECT_F,
-    radius: f32,
-    opacity: f32,
-) -> Result<()> {
-    draw_rounded_bitmap_fast(ctx, bmp, rect, radius, opacity, true)
-}
-
-pub fn draw_rounded_bitmap_fast(
-    ctx: &ID2D1DeviceContext,
-    bmp: &ID2D1Bitmap1,
-    rect: D2D_RECT_F,
-    radius: f32,
-    opacity: f32,
-    high_quality: bool,
-) -> Result<()> {
-    let bmp_size = unsafe { bmp.GetSize() };
-    let dst_w = (rect.right - rect.left).max(1.0);
-    let dst_h = (rect.bottom - rect.top).max(1.0);
-    let bmp_w = bmp_size.width.max(1.0);
-    let bmp_h = bmp_size.height.max(1.0);
-
-    let transform = Matrix3x2 {
-        M11: dst_w / bmp_w,
-        M12: 0.0,
-        M21: 0.0,
-        M22: dst_h / bmp_h,
-        M31: rect.left,
-        M32: rect.top,
-    };
-    let bmp_props = D2D1_BITMAP_BRUSH_PROPERTIES1 {
-        extendModeX: D2D1_EXTEND_MODE_CLAMP,
-        extendModeY: D2D1_EXTEND_MODE_CLAMP,
-        interpolationMode: if high_quality {
-            D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC
-        } else {
-            D2D1_INTERPOLATION_MODE_LINEAR
-        },
-    };
-    let brush_props = D2D1_BRUSH_PROPERTIES {
-        opacity: opacity.clamp(0.0, 1.0),
-        transform,
-    };
-    let brush = unsafe { ctx.CreateBitmapBrush(bmp, Some(&bmp_props), Some(&brush_props))? };
-    let rounded = D2D1_ROUNDED_RECT {
-        rect,
-        radiusX: radius,
-        radiusY: radius,
-    };
-    unsafe {
-        ctx.FillRoundedRectangle(&rounded, &brush);
-    }
-    Ok(())
-}
-
 impl GraphicsContext {
     pub fn new() -> Result<Self> {
         let d3d_device = create_d3d_device().context("Failed to create D3D11 device")?;
@@ -648,17 +583,6 @@ impl GraphicsContext {
             }
         };
 
-        let stroke_props = D2D1_STROKE_STYLE_PROPERTIES {
-            startCap: D2D1_CAP_STYLE_ROUND,
-            endCap: D2D1_CAP_STYLE_ROUND,
-            dashCap: D2D1_CAP_STYLE_ROUND,
-            lineJoin: D2D1_LINE_JOIN_ROUND,
-            miterLimit: 2.0,
-            ..Default::default()
-        };
-        let round_stroke_style =
-            unsafe { ID2D1Factory::CreateStrokeStyle(&d2d_factory, &stroke_props, None).ok() };
-
         Ok(Self {
             d3d_device,
             dxgi_factory,
@@ -666,8 +590,6 @@ impl GraphicsContext {
             dwrite_factory,
             dcomp_device,
             frost,
-            d2d_factory,
-            round_stroke_style,
             text_format_cache: RefCell::new(HashMap::new()),
             text_layout_cache: RefCell::new(TextLayoutCache::default()),
             measured_layout_cache: RefCell::new(MeasuredLayoutCache::default()),
@@ -743,16 +665,14 @@ impl GraphicsContext {
 
         let families = if size_dip >= 26.0 {
             [
-                w!("SF Pro Display"),
                 w!("Segoe UI Variable Display"),
                 w!("Segoe UI Variable Text"),
                 w!("Segoe UI"),
             ]
         } else {
             [
-                w!("SF Pro Text"),
                 w!("Segoe UI Variable Text"),
-                w!("Segoe UI"),
+                w!("Segoe UI Variable Small"),
                 w!("Segoe UI"),
             ]
         };
@@ -1387,273 +1307,6 @@ impl WidgetSurface {
         Ok(())
     }
 
-    /// Schedules a hardware-accelerated spring `IDCompositionAnimation` directly inside `dwm.exe`
-    /// using C1-continuous Hermite cubic segments matching `motiondivision/motion` spring physics.
-    #[allow(clippy::too_many_arguments, dead_code)]
-    pub fn animate_compositor_spring(
-        &self,
-        dcomp_device: &IDCompositionDevice,
-        start_opacity: f32,
-        end_opacity: f32,
-        start_scale: f32,
-        end_scale: f32,
-        pivot_x_px: f32,
-        pivot_y_px: f32,
-        start_dy_px: f32,
-        end_dy_px: f32,
-        spring: SpringConfig,
-    ) -> Result<()> {
-        self.animate_compositor_spring_opt(
-            dcomp_device,
-            start_opacity,
-            end_opacity,
-            start_scale,
-            end_scale,
-            pivot_x_px,
-            pivot_y_px,
-            start_dy_px,
-            end_dy_px,
-            spring,
-            true,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn animate_compositor_spring_opt(
-        &self,
-        dcomp_device: &IDCompositionDevice,
-        start_opacity: f32,
-        end_opacity: f32,
-        start_scale: f32,
-        end_scale: f32,
-        pivot_x_px: f32,
-        pivot_y_px: f32,
-        start_dy_px: f32,
-        end_dy_px: f32,
-        spring: SpringConfig,
-        commit: bool,
-    ) -> Result<()> {
-        if let Some(fv) = self.frost_visuals.as_ref() {
-            return fv.animate_spring(
-                start_opacity,
-                end_opacity,
-                start_scale,
-                end_scale,
-                pivot_x_px,
-                pivot_y_px,
-                start_dy_px,
-                end_dy_px,
-                spring,
-            );
-        }
-        const TOTAL_SECS: f32 = 0.54;
-        const SEGMENTS: usize = 16;
-        const OPACITY_SECS: f32 = 0.14;
-
-        let build_spring_anim = |start: f32, end: f32| -> Result<IDCompositionAnimation> {
-            let segs = build_dcomp_spring_segments(start, end, spring, TOTAL_SECS, SEGMENTS);
-            let anim = unsafe { dcomp_device.CreateAnimation()? };
-            unsafe {
-                for (begin_offset, c0, c1, c2, c3) in segs {
-                    anim.AddCubic(begin_offset, c0, c1, c2, c3)?;
-                }
-                anim.End(TOTAL_SECS as f64, end)?;
-            }
-            Ok(anim)
-        };
-
-        let (oc0, oc1, oc2, oc3) = cubic_ease_out_coeffs(
-            start_opacity.clamp(0.0, 1.0),
-            end_opacity.clamp(0.0, 1.0),
-            OPACITY_SECS,
-        );
-        let opacity_anim = unsafe { dcomp_device.CreateAnimation()? };
-        unsafe {
-            opacity_anim.AddCubic(0.0, oc0, oc1, oc2, oc3)?;
-            opacity_anim.End(OPACITY_SECS as f64, end_opacity.clamp(0.0, 1.0))?;
-        }
-
-        let scale_anim =
-            build_spring_anim(start_scale.clamp(0.5, 1.5), end_scale.clamp(0.5, 1.5))?;
-        let dy_anim = build_spring_anim(start_dy_px, end_dy_px)?;
-
-        let scale_tf: IDCompositionScaleTransform =
-            unsafe { dcomp_device.CreateScaleTransform()? };
-        let trans_tf: IDCompositionTranslateTransform =
-            unsafe { dcomp_device.CreateTranslateTransform()? };
-        let (Some(vis), Some(eg)) = (self.visual.as_ref(), self.effect_group.as_ref()) else {
-            return Ok(());
-        };
-        unsafe {
-            scale_tf.SetCenterX2(pivot_x_px)?;
-            scale_tf.SetCenterY2(pivot_y_px)?;
-            scale_tf.SetScaleX(&scale_anim)?;
-            scale_tf.SetScaleY(&scale_anim)?;
-
-            trans_tf.SetOffsetX2(0.0)?;
-            trans_tf.SetOffsetY(&dy_anim)?;
-
-            let group: IDCompositionTransform = dcomp_device
-                .CreateTransformGroup(&[Some(scale_tf.cast()?), Some(trans_tf.cast()?)])?;
-            vis.SetTransform(&group)?;
-            eg.SetOpacity(&opacity_anim)?;
-            if commit {
-                dcomp_device.Commit()?;
-            }
-        }
-        Ok(())
-    }
-
-    /// Schedules a hardware-accelerated Dynamic Island cross-morph animation directly inside
-    /// `dwm.exe` with independent X/Y spring scale, horizontal/vertical slide, and opacity curve.
-    #[allow(clippy::too_many_arguments, dead_code)]
-    pub fn animate_compositor_morph(
-        &self,
-        dcomp_device: &IDCompositionDevice,
-        start_opacity: f32,
-        end_opacity: f32,
-        start_sx: f32,
-        end_sx: f32,
-        start_sy: f32,
-        end_sy: f32,
-        pivot_x_px: f32,
-        pivot_y_px: f32,
-        start_dx_px: f32,
-        end_dx_px: f32,
-        start_dy_px: f32,
-        end_dy_px: f32,
-        spring: SpringConfig,
-        opacity_secs: f32,
-        total_secs: f32,
-    ) -> Result<()> {
-        self.animate_compositor_morph_opt(
-            dcomp_device,
-            start_opacity,
-            end_opacity,
-            start_sx,
-            end_sx,
-            start_sy,
-            end_sy,
-            pivot_x_px,
-            pivot_y_px,
-            start_dx_px,
-            end_dx_px,
-            start_dy_px,
-            end_dy_px,
-            spring,
-            opacity_secs,
-            total_secs,
-            true,
-        )
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    pub fn animate_compositor_morph_opt(
-        &self,
-        dcomp_device: &IDCompositionDevice,
-        start_opacity: f32,
-        end_opacity: f32,
-        start_sx: f32,
-        end_sx: f32,
-        start_sy: f32,
-        end_sy: f32,
-        pivot_x_px: f32,
-        pivot_y_px: f32,
-        start_dx_px: f32,
-        end_dx_px: f32,
-        start_dy_px: f32,
-        end_dy_px: f32,
-        spring: SpringConfig,
-        opacity_secs: f32,
-        total_secs: f32,
-        commit: bool,
-    ) -> Result<()> {
-        if let Some(fv) = self.frost_visuals.as_ref() {
-            return fv.animate_morph(
-                start_opacity,
-                end_opacity,
-                start_sx,
-                end_sx,
-                start_sy,
-                end_sy,
-                pivot_x_px,
-                pivot_y_px,
-                start_dx_px,
-                end_dx_px,
-                start_dy_px,
-                end_dy_px,
-                spring,
-                opacity_secs,
-                total_secs,
-            );
-        }
-        const SEGMENTS: usize = 16;
-        let total = total_secs.max(0.08);
-        let op_dur = opacity_secs.max(0.04);
-
-        let build_spring_anim = |start: f32, end: f32| -> Result<IDCompositionAnimation> {
-            let segs = build_dcomp_spring_segments(start, end, spring, total, SEGMENTS);
-            let anim = unsafe { dcomp_device.CreateAnimation()? };
-            unsafe {
-                for (begin_offset, c0, c1, c2, c3) in segs {
-                    anim.AddCubic(begin_offset, c0, c1, c2, c3)?;
-                }
-                anim.End(total as f64, end)?;
-            }
-            Ok(anim)
-        };
-
-        let opacity_anim = unsafe { dcomp_device.CreateAnimation()? };
-        let (oc0, oc1, oc2, oc3) = if end_opacity >= start_opacity {
-            cubic_ease_out_coeffs(
-                start_opacity.clamp(0.0, 1.0),
-                end_opacity.clamp(0.0, 1.0),
-                op_dur,
-            )
-        } else {
-            cubic_ease_in_coeffs(
-                start_opacity.clamp(0.0, 1.0),
-                end_opacity.clamp(0.0, 1.0),
-                op_dur,
-            )
-        };
-        unsafe {
-            opacity_anim.AddCubic(0.0, oc0, oc1, oc2, oc3)?;
-            opacity_anim.End(op_dur as f64, end_opacity.clamp(0.0, 1.0))?;
-        }
-
-        let sx_anim = build_spring_anim(start_sx.clamp(0.5, 1.5), end_sx.clamp(0.5, 1.5))?;
-        let sy_anim = build_spring_anim(start_sy.clamp(0.5, 1.5), end_sy.clamp(0.5, 1.5))?;
-        let dx_anim = build_spring_anim(start_dx_px, end_dx_px)?;
-        let dy_anim = build_spring_anim(start_dy_px, end_dy_px)?;
-
-        let scale_tf: IDCompositionScaleTransform =
-            unsafe { dcomp_device.CreateScaleTransform()? };
-        let trans_tf: IDCompositionTranslateTransform =
-            unsafe { dcomp_device.CreateTranslateTransform()? };
-        let (Some(vis), Some(eg)) = (self.visual.as_ref(), self.effect_group.as_ref()) else {
-            return Ok(());
-        };
-        unsafe {
-            scale_tf.SetCenterX2(pivot_x_px)?;
-            scale_tf.SetCenterY2(pivot_y_px)?;
-            scale_tf.SetScaleX(&sx_anim)?;
-            scale_tf.SetScaleY(&sy_anim)?;
-
-            trans_tf.SetOffsetX(&dx_anim)?;
-            trans_tf.SetOffsetY(&dy_anim)?;
-
-            let group: IDCompositionTransform = dcomp_device
-                .CreateTransformGroup(&[Some(scale_tf.cast()?), Some(trans_tf.cast()?)])?;
-            vis.SetTransform(&group)?;
-            eg.SetOpacity(&opacity_anim)?;
-            if commit {
-                dcomp_device.Commit()?;
-            }
-        }
-        Ok(())
-    }
-
     pub fn present_without_commit(&self) -> Result<()> {
         unsafe {
             self.swap_chain.Present(0, DXGI_PRESENT(0)).ok()?;
@@ -1697,10 +1350,4 @@ impl WidgetSurface {
         self.target_bitmap = Some(bitmap);
         Ok(())
     }
-}
-
-#[allow(dead_code)]
-pub fn wide_str(s: &str) -> PCWSTR {
-    let _ = s;
-    PCWSTR::null()
 }

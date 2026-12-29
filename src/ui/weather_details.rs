@@ -1,20 +1,17 @@
 use crate::config::Language;
 use crate::i18n;
 use crate::platform::flyout::FLYOUT_CORNER_RADIUS;
-use crate::platform::theme::ThemePalette;
+use crate::platform::theme::{ResolvedTheme, ThemePalette};
 use crate::ui::animation::{mul_matrix3x2, scale_around_matrix, SpringRect};
 use crate::ui::icons::{
     draw_back_arrow_cached as fluent_back_arrow_cached,
     draw_chevron_right_cached as fluent_chevron_right_cached, draw_droplet_icon_cached,
     draw_weather_condition_cached,
 };
-use crate::ui::ios_glass::draw_liquid_glass_rect_cached;
+use crate::ui::fluent_surface::draw_liquid_glass_rect_cached;
 use crate::ui::renderer::{D2DCache, GraphicsContext};
-use crate::ui::weather_bg::GlassBackdrop;
-use crate::ui::weather_flyout::{
-    draw_ios_weather_card_with_backdrop, draw_single_line, rgba, WeatherFlyoutAction,
-    WeatherScreen,
-};
+use crate::ui::weather_backdrop;
+use crate::ui::weather_flyout::{draw_single_line, rgba, WeatherFlyoutAction, WeatherScreen};
 use crate::weather::types::{
     aqi_category_loc, compute_solar_progress, format_daylight_duration, format_hhmm,
     format_short_day_label_loc, pressure_trend_loc, uv_risk_label_loc, wind_compass_label_loc,
@@ -22,15 +19,18 @@ use crate::weather::types::{
 };
 use anyhow::Result;
 use std::cell::RefCell;
+use std::mem::ManuallyDrop;
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_HOLLOW, D2D1_FIGURE_END_OPEN,
-    D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_F,
+    D2D1_GRADIENT_STOP, D2D_POINT_2F, D2D_RECT_F, D2D_SIZE_F,
 };
 use windows::Win32::Graphics::Direct2D::{
-    ID2D1DeviceContext, ID2D1SolidColorBrush, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
-    D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE, D2D1_ARC_SIZE_SMALL, D2D1_ELLIPSE, D2D1_ROUNDED_RECT,
-    D2D1_SWEEP_DIRECTION_CLOCKWISE,
+    ID2D1DeviceContext, ID2D1RenderTarget, ID2D1SolidColorBrush,
+    D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1_ARC_SEGMENT, D2D1_ARC_SIZE_LARGE,
+    D2D1_ARC_SIZE_SMALL, D2D1_ELLIPSE, D2D1_EXTEND_MODE_CLAMP, D2D1_GAMMA_2_2,
+    D2D1_LAYER_OPTIONS1_NONE, D2D1_LAYER_PARAMETERS1, D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES,
+    D2D1_ROUNDED_RECT, D2D1_SWEEP_DIRECTION_CLOCKWISE,
 };
 use windows::Win32::Graphics::DirectWrite::{
     DWRITE_FONT_WEIGHT_LIGHT, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_WEIGHT_SEMI_BOLD,
@@ -49,10 +49,11 @@ pub struct DetailRenderCtx<'a> {
     pub hit_targets: &'a mut Vec<(D2D_RECT_F, WeatherFlyoutAction)>,
     pub selected_day: usize,
     pub capture_hits: bool,
-    pub glass_backdrop: Option<GlassBackdrop<'a>>,
     pub lang: Language,
     pub daily_pill: &'a mut SpringRect,
     pub back_scale: f32,
+    pub is_dark: bool,
+    pub windows_accent: (f32, f32, f32),
 }
 
 impl<'a> DetailRenderCtx<'a> {
@@ -63,32 +64,7 @@ impl<'a> DetailRenderCtx<'a> {
     }
 }
 
-/// Shared airy iOS 26 Liquid Glass card helper (no blurred bitmap sampling).
-#[allow(dead_code)]
-pub fn draw_glass_card(
-    ctx: &ID2D1DeviceContext,
-    rect: D2D_RECT_F,
-    hovered: bool,
-    radius: f32,
-) -> Result<()> {
-    let fill = rgba(1.0, 1.0, 1.0, if hovered { 0.13 } else { 0.09 });
-    draw_liquid_glass_rect_cached(
-        ctx,
-        None,
-        rect,
-        radius,
-        Some(fill),
-        None,
-        true,
-        if hovered { 0.5 } else { 0.0 },
-        None,
-        true,
-    );
-    Ok(())
-}
-
-/// Shared airy iOS 26 Liquid Glass card helper matching the redesigned Weather overview.
-/// Zero JPEG bitmap sampling, crisp top-lit hairline specular rim.
+/// Draws a crisp translucent nested Fluent 2 inner card over the Acrylic flyout sheet.
 pub fn draw_glass_card_frosted(
     ctx: &ID2D1DeviceContext,
     cache: &RefCell<D2DCache>,
@@ -96,17 +72,35 @@ pub fn draw_glass_card_frosted(
     hovered: bool,
     interactive: bool,
     radius: f32,
-    backdrop: Option<&GlassBackdrop<'_>>,
+    is_dark: bool,
 ) -> Result<()> {
-    let c = backdrop.map(|bd| bd.cache).unwrap_or(cache);
-    draw_ios_weather_card_with_backdrop(
+    let h_t = if hovered { 1.0 } else { 0.0 };
+    let r = radius;
+    if weather_backdrop::draw_frosted_weather_card_backdrop(ctx, cache, rect, h_t, r, is_dark) {
+        return Ok(());
+    }
+    let (fill, border) = if is_dark {
+        (
+            rgba(0.05, 0.07, 0.11, if hovered && interactive { 0.52 } else { 0.44 }),
+            rgba(1.0, 1.0, 1.0, if hovered { 0.24 } else { 0.14 }),
+        )
+    } else {
+        (
+            rgba(0.96, 0.98, 1.0, if hovered && interactive { 0.66 } else { 0.56 }),
+            rgba(0.08, 0.12, 0.22, if hovered { 0.18 } else { 0.12 }),
+        )
+    };
+    draw_liquid_glass_rect_cached(
         ctx,
-        c,
+        Some(cache),
         rect,
-        if hovered { 1.0 } else { 0.0 },
-        interactive,
-        radius,
-        backdrop,
+        r,
+        Some(fill),
+        Some(border),
+        true,
+        h_t * 0.5,
+        None,
+        is_dark,
     );
     Ok(())
 }
@@ -144,6 +138,7 @@ pub fn draw_smooth_metric_chart(
     line_color: D2D1_COLOR_F,
     value_suffix: &str,
     forced_range: Option<(f32, f32)>,
+    is_dark: bool,
 ) -> Result<()> {
     if values.is_empty() {
         return Ok(());
@@ -167,8 +162,14 @@ pub fn draw_smooth_metric_chart(
     });
     let span = (max_v - min_v).max(0.1);
 
-    let guide_brush = cache.borrow_mut().solid(ctx, rgba(1.0, 1.0, 1.0, 0.12))?;
-    let label_brush = cache.borrow_mut().solid(ctx, rgba(1.0, 1.0, 1.0, 0.65))?;
+    let guide_brush = cache.borrow_mut().solid(
+        ctx,
+        if is_dark { rgba(1.0, 1.0, 1.0, 0.12) } else { rgba(0.08, 0.12, 0.22, 0.12) },
+    )?;
+    let label_brush = cache.borrow_mut().solid(
+        ctx,
+        if is_dark { rgba(1.0, 1.0, 1.0, 0.65) } else { rgba(0.24, 0.28, 0.36, 0.80) },
+    )?;
     let line_brush = cache.borrow_mut().solid(ctx, line_color)?;
     let glow_brush = cache.borrow_mut().solid(
         ctx,
@@ -177,7 +178,10 @@ pub fn draw_smooth_metric_chart(
             ..line_color
         },
     )?;
-    let dot_fill = cache.borrow_mut().solid(ctx, rgba(1.0, 1.0, 1.0, 0.96))?;
+    let dot_fill = cache.borrow_mut().solid(
+        ctx,
+        if is_dark { rgba(1.0, 1.0, 1.0, 0.96) } else { rgba(0.08, 0.12, 0.22, 0.92) },
+    )?;
     let axis_fmt =
         gfx.create_aligned_text_format(9.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING)?;
     let x_fmt =
@@ -306,6 +310,7 @@ pub fn draw_precip_bar_chart(
     probs: &[u8],
     mms: &[f32],
     labels: &[String],
+    is_dark: bool,
 ) -> Result<()> {
     let n = probs.len();
     if n == 0 {
@@ -322,11 +327,26 @@ pub fn draw_precip_bar_chart(
     let plot_w = plot_r - plot_l;
     let plot_h = plot_b - plot_t;
 
-    let guide = cache.borrow_mut().solid(ctx, rgba(1.0, 1.0, 1.0, 0.12))?;
-    let label_b = cache.borrow_mut().solid(ctx, rgba(1.0, 1.0, 1.0, 0.65))?;
-    let prob_b = cache.borrow_mut().solid(ctx, rgba(0.42, 0.78, 1.0, 0.72))?;
-    let mm_b = cache.borrow_mut().solid(ctx, rgba(0.24, 0.56, 0.98, 0.96))?;
-    let track_b = cache.borrow_mut().solid(ctx, rgba(1.0, 1.0, 1.0, 0.08))?;
+    let guide = cache.borrow_mut().solid(
+        ctx,
+        if is_dark { rgba(1.0, 1.0, 1.0, 0.12) } else { rgba(0.08, 0.12, 0.22, 0.12) },
+    )?;
+    let label_b = cache.borrow_mut().solid(
+        ctx,
+        if is_dark { rgba(1.0, 1.0, 1.0, 0.65) } else { rgba(0.24, 0.28, 0.36, 0.80) },
+    )?;
+    let prob_b = cache.borrow_mut().solid(
+        ctx,
+        if is_dark { rgba(0.42, 0.78, 1.0, 0.72) } else { rgba(0.18, 0.56, 0.94, 0.62) },
+    )?;
+    let mm_b = cache.borrow_mut().solid(
+        ctx,
+        if is_dark { rgba(0.24, 0.56, 0.98, 0.96) } else { rgba(0.04, 0.36, 0.82, 0.94) },
+    )?;
+    let track_b = cache.borrow_mut().solid(
+        ctx,
+        if is_dark { rgba(1.0, 1.0, 1.0, 0.08) } else { rgba(0.08, 0.12, 0.22, 0.08) },
+    )?;
     let axis_fmt =
         gfx.create_aligned_text_format(9.0, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_TRAILING)?;
     let x_fmt =
@@ -447,11 +467,24 @@ pub fn draw_wind_compass(
     cy: f32,
     radius: f32,
     direction_deg: f32,
+    is_dark: bool,
 ) -> Result<()> {
-    let ring = cache.borrow_mut().solid(ctx, rgba(1.0, 1.0, 1.0, 0.26))?;
-    let tick = cache.borrow_mut().solid(ctx, rgba(1.0, 1.0, 1.0, 0.42))?;
-    let arrow = cache.borrow_mut().solid(ctx, rgba(0.55, 0.88, 1.0, 0.96))?;
-    let text_b = cache.borrow_mut().solid(ctx, rgba(1.0, 1.0, 1.0, 0.88))?;
+    let ring = cache.borrow_mut().solid(
+        ctx,
+        if is_dark { rgba(1.0, 1.0, 1.0, 0.26) } else { rgba(0.08, 0.12, 0.22, 0.24) },
+    )?;
+    let tick = cache.borrow_mut().solid(
+        ctx,
+        if is_dark { rgba(1.0, 1.0, 1.0, 0.42) } else { rgba(0.08, 0.12, 0.22, 0.36) },
+    )?;
+    let arrow = cache.borrow_mut().solid(
+        ctx,
+        if is_dark { rgba(0.55, 0.88, 1.0, 0.96) } else { rgba(0.00, 0.42, 0.88, 0.96) },
+    )?;
+    let text_b = cache.borrow_mut().solid(
+        ctx,
+        if is_dark { rgba(1.0, 1.0, 1.0, 0.88) } else { rgba(0.08, 0.10, 0.14, 0.92) },
+    )?;
     let cardinal_fmt =
         gfx.create_aligned_text_format(10.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_CENTER)?;
 
@@ -545,6 +578,7 @@ pub fn draw_solar_arc(
     rect: D2D_RECT_F,
     progress: f32,
     mini: bool,
+    is_dark: bool,
 ) -> Result<()> {
     let w = rect.right - rect.left;
     let h = rect.bottom - rect.top;
@@ -559,11 +593,11 @@ pub fn draw_solar_arc(
             Ok(unsafe { ctx.CreateSolidColorBrush(&c, None)? })
         }
     };
-    let horizon_b = get_b(rgba(1.0, 1.0, 1.0, 0.25))?;
-    let track_b = get_b(rgba(1.0, 1.0, 1.0, 0.22))?;
-    let lit_b = get_b(rgba(1.0, 0.80, 0.30, 0.94))?;
-    let glow_b = get_b(rgba(1.0, 0.82, 0.32, 0.28))?;
-    let sun_b = get_b(rgba(1.0, 0.92, 0.55, 1.0))?;
+    let horizon_b = get_b(if is_dark { rgba(1.0, 1.0, 1.0, 0.25) } else { rgba(0.08, 0.12, 0.22, 0.22) })?;
+    let track_b = get_b(if is_dark { rgba(1.0, 1.0, 1.0, 0.22) } else { rgba(0.08, 0.12, 0.22, 0.16) })?;
+    let lit_b = get_b(if is_dark { rgba(1.0, 0.80, 0.30, 0.94) } else { rgba(0.92, 0.54, 0.04, 0.94) })?;
+    let glow_b = get_b(if is_dark { rgba(1.0, 0.82, 0.32, 0.28) } else { rgba(0.96, 0.62, 0.10, 0.24) })?;
+    let sun_b = get_b(if is_dark { rgba(1.0, 0.92, 0.55, 1.0) } else { rgba(0.96, 0.58, 0.02, 1.0) })?;
 
     unsafe {
         ctx.DrawLine(
@@ -723,10 +757,17 @@ pub fn render_detail_screen(
     weather: &WeatherData,
     d: &mut DetailRenderCtx<'_>,
 ) -> Result<f32> {
-    let white = rgba(1.0, 1.0, 1.0, 0.98);
-    let text_primary = d.cache.borrow_mut().solid(d.ctx, white)?;
-    let text_secondary = d.cache.borrow_mut().solid(d.ctx, rgba(1.0, 1.0, 1.0, 0.86))?;
-    let text_muted = d.cache.borrow_mut().solid(d.ctx, rgba(1.0, 1.0, 1.0, 0.68))?;
+    let theme_pal = ThemePalette::for_theme_with_accent(
+        if d.is_dark {
+            ResolvedTheme::Dark
+        } else {
+            ResolvedTheme::Light
+        },
+        d.windows_accent,
+    );
+    let text_primary = d.cache.borrow_mut().solid(d.ctx, theme_pal.text_primary)?;
+    let text_secondary = d.cache.borrow_mut().solid(d.ctx, theme_pal.text_secondary)?;
+    let text_muted = d.cache.borrow_mut().solid(d.ctx, theme_pal.text_muted)?;
 
     let title = match screen {
         WeatherScreen::DailyForecast => i18n::weather_detail_daily(d.lang),
@@ -740,14 +781,14 @@ pub fn render_detail_screen(
         WeatherScreen::Overview => "",
     };
 
-    // Sticky frosted detail header (y: 0..52) when scrolled — PushAxisAlignedClip + rounded rect (0 PushLayer!)
+    // Sticky frosted detail header (y: 0..46) when scrolled — PushAxisAlignedClip + rounded rect (0 PushLayer!)
     if d.scroll_y > 14.0 {
         let alpha = ((d.scroll_y - 14.0) / 30.0).clamp(0.0, 1.0);
         let clip = D2D_RECT_F {
             left: 0.0,
             top: 0.0,
             right: d.w,
-            bottom: 52.0,
+            bottom: 46.0,
         };
         let hdr_rr = D2D1_ROUNDED_RECT {
             rect: D2D_RECT_F {
@@ -762,36 +803,36 @@ pub fn render_detail_screen(
         let hb_opt = d
             .cache
             .borrow_mut()
-            .dynamic_solid(d.ctx, rgba(0.04, 0.09, 0.17, 0.46 * alpha))
+            .dynamic_solid(
+                d.ctx,
+                if d.is_dark {
+                    rgba(0.06, 0.08, 0.14, 0.30 * alpha)
+                } else {
+                    rgba(0.95, 0.97, 1.0, 0.72 * alpha)
+                },
+            )
             .ok();
         let line_opt = d
             .cache
             .borrow_mut()
-            .dynamic_solid(d.ctx, rgba(1.0, 1.0, 1.0, 0.16 * alpha))
+            .dynamic_solid(
+                d.ctx,
+                if d.is_dark {
+                    rgba(1.0, 1.0, 1.0, 0.16 * alpha)
+                } else {
+                    rgba(0.08, 0.12, 0.22, 0.12 * alpha)
+                },
+            )
             .ok();
         unsafe {
             d.ctx.PushAxisAlignedClip(&clip, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
-            if let Some(bd) = d.glass_backdrop.as_ref() {
-                let mut cur_tx = Matrix3x2::identity();
-                d.ctx.GetTransform(&mut cur_tx);
-                bd.blurred_brush.SetTransform(&Matrix3x2 {
-                    M11: bd.blurred_scale_x,
-                    M12: 0.0,
-                    M21: 0.0,
-                    M22: bd.blurred_scale_y,
-                    M31: bd.bg_transform.M31 - cur_tx.M31,
-                    M32: bd.bg_transform.M32 - cur_tx.M32,
-                });
-                bd.blurred_brush.SetOpacity(alpha);
-                d.ctx.FillRoundedRectangle(&hdr_rr, bd.blurred_brush);
-            }
             if let Some(hb) = hb_opt {
                 d.ctx.FillRoundedRectangle(&hdr_rr, &hb);
             }
             if let Some(line_b) = line_opt {
                 d.ctx.DrawLine(
-                    D2D_POINT_2F { x: 0.0, y: 51.5 },
-                    D2D_POINT_2F { x: d.w, y: 51.5 },
+                    D2D_POINT_2F { x: 0.0, y: 45.5 },
+                    D2D_POINT_2F { x: d.w, y: 45.5 },
                     &line_b,
                     1.0,
                     None,
@@ -801,17 +842,17 @@ pub fn render_detail_screen(
         }
     }
 
-    // Sticky detail header (y: 12..46)
+    // Sticky detail header (y: 10..38)
     let back_rect = D2D_RECT_F {
-        left: 14.0,
-        top: 12.0,
-        right: 88.0,
-        bottom: 40.0,
+        left: 10.0,
+        top: 10.0,
+        right: 84.0,
+        bottom: 38.0,
     };
     let back_hov = d.hovered_action == Some(WeatherFlyoutAction::NavigateBack);
     let btn_b = d.cache.borrow_mut().solid(
         d.ctx,
-        rgba(1.0, 1.0, 1.0, if back_hov { 0.24 } else { 0.12 }),
+        if back_hov { theme_pal.button_hover_bg } else { theme_pal.button_bg },
     )?;
     let mut prev_tf = Matrix3x2::identity();
     let back_local = scale_around_matrix(
@@ -824,16 +865,27 @@ pub fn render_detail_screen(
     unsafe {
         d.ctx.GetTransform(&mut prev_tf);
         d.ctx.SetTransform(&mul_matrix3x2(back_local, prev_tf));
-        d.ctx.FillRoundedRectangle(
-            &D2D1_ROUNDED_RECT {
-                rect: back_rect,
-                radiusX: 8.0,
-                radiusY: 8.0,
-            },
-            &btn_b,
-        );
     }
-    draw_back_arrow(d.ctx, Some(d.cache), back_rect.left + 14.0, 26.0, &white);
+    if !weather_backdrop::draw_frosted_weather_card_backdrop(
+        d.ctx,
+        d.cache,
+        back_rect,
+        if back_hov { 1.0 } else { 0.0 },
+        8.0,
+        d.is_dark,
+    ) {
+        unsafe {
+            d.ctx.FillRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect: back_rect,
+                    radiusX: 8.0,
+                    radiusY: 8.0,
+                },
+                &btn_b,
+            );
+        }
+    }
+    draw_back_arrow(d.ctx, Some(d.cache), back_rect.left + 14.0, 24.0, &theme_pal.text_primary);
     d.gfx.draw_cached_text(
         d.ctx,
         i18n::weather_back(d.lang),
@@ -860,23 +912,62 @@ pub fn render_detail_screen(
         DWRITE_FONT_WEIGHT_SEMI_BOLD,
         Some(DWRITE_TEXT_ALIGNMENT_CENTER),
         D2D_RECT_F {
-            left: 96.0,
-            top: 12.0,
-            right: d.w - 96.0,
-            bottom: 40.0,
+            left: 92.0,
+            top: 10.0,
+            right: d.w - 92.0,
+            bottom: 38.0,
         },
         &text_primary,
     );
 
-    let content_top = 52.0;
-    let clip_rect = D2D_RECT_F {
+    let content_top = 48.0;
+    let scroll_h = (d.h - content_top).max(1.0);
+    let top_a = if d.scroll_y > 2.0 { 0.0 } else { 1.0 };
+    let top_feather = (18.0 / scroll_h).clamp(0.01, 0.16);
+    let bot_feather_start = (1.0 - 36.0 / scroll_h).clamp(0.70, 0.96);
+    let bot_feather_end = (1.0 - 4.0 / scroll_h).clamp(0.88, 0.995);
+    let fade_stops = [
+        D2D1_GRADIENT_STOP { position: 0.0, color: rgba(1.0, 1.0, 1.0, top_a) },
+        D2D1_GRADIENT_STOP { position: top_feather, color: rgba(1.0, 1.0, 1.0, 1.0) },
+        D2D1_GRADIENT_STOP { position: bot_feather_start, color: rgba(1.0, 1.0, 1.0, 1.0) },
+        D2D1_GRADIENT_STOP { position: bot_feather_end, color: rgba(1.0, 1.0, 1.0, 0.0) },
+        D2D1_GRADIENT_STOP { position: 1.0, color: rgba(1.0, 1.0, 1.0, 0.0) },
+    ];
+    let fade_brush = unsafe {
+        ID2D1RenderTarget::CreateGradientStopCollection(
+            d.ctx,
+            &fade_stops,
+            D2D1_GAMMA_2_2,
+            D2D1_EXTEND_MODE_CLAMP,
+        )
+        .ok()
+        .and_then(|sc| {
+            let lprops = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: D2D_POINT_2F { x: 0.0, y: content_top },
+                endPoint: D2D_POINT_2F { x: 0.0, y: d.h },
+            };
+            d.ctx.CreateLinearGradientBrush(&lprops, None, &sc).ok()
+        })
+    };
+    let scroll_bounds = D2D_RECT_F {
         left: 0.0,
         top: content_top,
         right: d.w,
-        bottom: d.h - 18.0,
+        bottom: d.h,
+    };
+    let scroll_layer = D2D1_LAYER_PARAMETERS1 {
+        contentBounds: scroll_bounds,
+        geometricMask: ManuallyDrop::new(None),
+        maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+        maskTransform: Matrix3x2::identity(),
+        opacity: 1.0,
+        opacityBrush: ManuallyDrop::new(fade_brush.map(|b| b.into())),
+        layerOptions: D2D1_LAYER_OPTIONS1_NONE,
     };
     unsafe {
-        d.ctx.PushAxisAlignedClip(&clip_rect, windows::Win32::Graphics::Direct2D::D2D1_ANTIALIAS_MODE_PER_PRIMITIVE);
+        d.ctx.PushLayer(&scroll_layer, None);
+        drop(ManuallyDrop::into_inner(scroll_layer.geometricMask));
+        drop(ManuallyDrop::into_inner(scroll_layer.opacityBrush));
     }
     let mut prev_transform = Matrix3x2::identity();
     unsafe {
@@ -885,7 +976,7 @@ pub fn render_detail_screen(
         d.ctx.SetTransform(&scroll_tx);
     }
 
-    let pad = 14.0;
+    let pad = 10.0;
     let card_w = (d.w - pad * 2.0).max(100.0);
     let content_h = match screen {
         WeatherScreen::DailyForecast => render_daily_detail(
@@ -973,7 +1064,7 @@ pub fn render_detail_screen(
 
     unsafe {
         d.ctx.SetTransform(&prev_transform);
-        d.ctx.PopAxisAlignedClip();
+        d.ctx.PopLayer();
     }
 
     let _ = D2D1_ARC_SIZE_LARGE;
@@ -1008,7 +1099,7 @@ fn render_daily_detail(
         right: pad + card_w,
         bottom: y + list_h,
     };
-    draw_glass_card_frosted(d.ctx, d.cache, list_rect, false, false, 16.0, d.glass_backdrop.as_ref())?;
+    draw_glass_card_frosted(d.ctx, d.cache, list_rect, false, false, 16.0, d.is_dark)?;
 
     let day_fmt = d
         .gfx
@@ -1022,11 +1113,23 @@ fn render_daily_detail(
     let hi_fmt = d
         .gfx
         .create_aligned_text_format(12.0, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_TRAILING)?;
-    let track_b = d.cache.borrow_mut().solid(d.ctx, rgba(1.0, 1.0, 1.0, 0.18))?;
-    let range_b = d.cache.borrow_mut().solid(d.ctx, rgba(1.0, 0.80, 0.34, 0.94))?;
-    let sel_b = d.cache.borrow_mut().solid(d.ctx, rgba(1.0, 1.0, 1.0, 0.16))?;
-    let hov_b = d.cache.borrow_mut().solid(d.ctx, rgba(1.0, 1.0, 1.0, 0.08))?;
-    let cyan = rgba(0.61, 0.87, 1.0, 0.96);
+    let track_b = d.cache.borrow_mut().solid(
+        d.ctx,
+        if d.is_dark { rgba(1.0, 1.0, 1.0, 0.18) } else { rgba(0.08, 0.12, 0.22, 0.14) },
+    )?;
+    let range_b = d.cache.borrow_mut().solid(
+        d.ctx,
+        if d.is_dark { rgba(1.0, 0.80, 0.34, 0.94) } else { rgba(0.95, 0.56, 0.10, 0.94) },
+    )?;
+    let sel_b = d.cache.borrow_mut().solid(
+        d.ctx,
+        if d.is_dark { rgba(1.0, 1.0, 1.0, 0.16) } else { rgba(0.08, 0.12, 0.22, 0.10) },
+    )?;
+    let hov_b = d.cache.borrow_mut().solid(
+        d.ctx,
+        if d.is_dark { rgba(1.0, 1.0, 1.0, 0.08) } else { rgba(0.08, 0.12, 0.22, 0.055) },
+    )?;
+    let cyan = if d.is_dark { rgba(0.61, 0.87, 1.0, 0.96) } else { rgba(0.00, 0.42, 0.88, 0.96) };
     let precip_b = d.cache.borrow_mut().solid(d.ctx, cyan)?;
 
     // Shared `layoutId`-style gliding highlight pill for the selected day
@@ -1207,7 +1310,7 @@ fn render_daily_detail(
         right: pad + card_w,
         bottom: y + det_h,
     };
-    draw_glass_card_frosted(d.ctx, d.cache, det_rect, false, false, 16.0, d.glass_backdrop.as_ref())?;
+    draw_glass_card_frosted(d.ctx, d.cache, det_rect, false, false, 16.0, d.is_dark)?;
 
     let head_fmt = d.gfx.create_text_format(13.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
     let lbl_fmt = d.gfx.create_text_format(11.0, DWRITE_FONT_WEIGHT_NORMAL)?;
@@ -1317,7 +1420,7 @@ fn render_precip_detail(
     let mut y = y0 + 2.0;
     let hero_h = 84.0;
     let hero_r = D2D_RECT_F { left: pad, top: y, right: pad + card_w, bottom: y + hero_h };
-    draw_glass_card_frosted(d.ctx, d.cache, hero_r, false, false, 16.0, d.glass_backdrop.as_ref())?;
+    draw_glass_card_frosted(d.ctx, d.cache, hero_r, false, false, 16.0, d.is_dark)?;
 
     let big_fmt = d.gfx.create_text_format(36.0, DWRITE_FONT_WEIGHT_LIGHT)?;
     let sub_fmt = d.gfx.create_text_format(12.0, DWRITE_FONT_WEIGHT_NORMAL)?;
@@ -1366,7 +1469,7 @@ fn render_precip_detail(
 
     let chart_h = 200.0;
     let chart_r = D2D_RECT_F { left: pad, top: y, right: pad + card_w, bottom: y + chart_h };
-    draw_glass_card_frosted(d.ctx, d.cache, chart_r, false, false, 16.0, d.glass_backdrop.as_ref())?;
+    draw_glass_card_frosted(d.ctx, d.cache, chart_r, false, false, 16.0, d.is_dark)?;
     let hdr_fmt = d.gfx.create_text_format(12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
     draw_single_line(
         d.ctx,
@@ -1388,12 +1491,13 @@ fn render_precip_detail(
         &probs,
         &mms,
         &labels,
+        d.is_dark,
     )?;
     y += chart_h + 12.0;
 
     let info_h = 68.0;
     let info_r = D2D_RECT_F { left: pad, top: y, right: pad + card_w, bottom: y + info_h };
-    draw_glass_card_frosted(d.ctx, d.cache, info_r, false, false, 16.0, d.glass_backdrop.as_ref())?;
+    draw_glass_card_frosted(d.ctx, d.cache, info_r, false, false, 16.0, d.is_dark)?;
     let wrap_fmt =
         d.gfx.create_wrapped_text_format(11.5, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_TEXT_ALIGNMENT_LEADING)?;
     if let Ok((layout, _)) = d.gfx.measure_wrapped_text_layout(note, &wrap_fmt, card_w - 28.0) {
@@ -1424,7 +1528,7 @@ fn render_wind_detail(
     let mut y = y0 + 2.0;
     let hero_h = 140.0;
     let hero_r = D2D_RECT_F { left: pad, top: y, right: pad + card_w, bottom: y + hero_h };
-    draw_glass_card_frosted(d.ctx, d.cache, hero_r, false, false, 16.0, d.glass_backdrop.as_ref())?;
+    draw_glass_card_frosted(d.ctx, d.cache, hero_r, false, false, 16.0, d.is_dark)?;
 
     let big_fmt = d.gfx.create_text_format(36.0, DWRITE_FONT_WEIGHT_LIGHT)?;
     let lbl_fmt = d.gfx.create_text_format(12.0, DWRITE_FONT_WEIGHT_NORMAL)?;
@@ -1475,12 +1579,13 @@ fn render_wind_detail(
         y + hero_h * 0.5,
         52.0,
         weather.wind_direction_deg,
+        d.is_dark,
     )?;
     y += hero_h + 12.0;
 
     let chart_h = 200.0;
     let chart_r = D2D_RECT_F { left: pad, top: y, right: pad + card_w, bottom: y + chart_h };
-    draw_glass_card_frosted(d.ctx, d.cache, chart_r, false, false, 16.0, d.glass_backdrop.as_ref())?;
+    draw_glass_card_frosted(d.ctx, d.cache, chart_r, false, false, 16.0, d.is_dark)?;
     let upcoming = weather.upcoming_hourly(12);
     let max_gust = upcoming
         .iter()
@@ -1507,9 +1612,10 @@ fn render_wind_detail(
         D2D_RECT_F { left: pad + 8.0, top: y + 34.0, right: pad + card_w - 8.0, bottom: y + chart_h - 10.0 },
         &speeds,
         &labels,
-        rgba(0.55, 0.88, 1.0, 0.94),
+        if d.is_dark { rgba(0.55, 0.88, 1.0, 0.94) } else { rgba(0.00, 0.42, 0.88, 0.94) },
         "",
         None,
+        d.is_dark,
     )?;
     y += chart_h + 12.0;
     Ok(y - y0)
@@ -1529,7 +1635,7 @@ fn render_aqi_detail(
     let mut y = y0 + 2.0;
     let hero_h = 132.0;
     let hero_r = D2D_RECT_F { left: pad, top: y, right: pad + card_w, bottom: y + hero_h };
-    draw_glass_card_frosted(d.ctx, d.cache, hero_r, false, false, 16.0, d.glass_backdrop.as_ref())?;
+    draw_glass_card_frosted(d.ctx, d.cache, hero_r, false, false, 16.0, d.is_dark)?;
 
     let aq = weather.air_quality.as_ref();
     let score = aq.and_then(|a| a.us_aqi.or(a.eu_aqi)).unwrap_or(0);
@@ -1587,7 +1693,7 @@ fn render_aqi_detail(
 
     let pol_h = 188.0;
     let pol_r = D2D_RECT_F { left: pad, top: y, right: pad + card_w, bottom: y + pol_h };
-    draw_glass_card_frosted(d.ctx, d.cache, pol_r, false, false, 16.0, d.glass_backdrop.as_ref())?;
+    draw_glass_card_frosted(d.ctx, d.cache, pol_r, false, false, 16.0, d.is_dark)?;
     let hdr_fmt = d.gfx.create_text_format(12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
     let val_fmt =
         d.gfx.create_aligned_text_format(12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_TEXT_ALIGNMENT_TRAILING)?;
@@ -1646,7 +1752,7 @@ fn render_humidity_detail(
     let mut y = y0 + 2.0;
     let hero_h = 88.0;
     let hero_r = D2D_RECT_F { left: pad, top: y, right: pad + card_w, bottom: y + hero_h };
-    draw_glass_card_frosted(d.ctx, d.cache, hero_r, false, false, 16.0, d.glass_backdrop.as_ref())?;
+    draw_glass_card_frosted(d.ctx, d.cache, hero_r, false, false, 16.0, d.is_dark)?;
 
     let big_fmt = d.gfx.create_text_format(36.0, DWRITE_FONT_WEIGHT_LIGHT)?;
     let sub_fmt = d.gfx.create_text_format(12.0, DWRITE_FONT_WEIGHT_NORMAL)?;
@@ -1682,7 +1788,7 @@ fn render_humidity_detail(
 
     let chart_h = 200.0;
     let chart_r = D2D_RECT_F { left: pad, top: y, right: pad + card_w, bottom: y + chart_h };
-    draw_glass_card_frosted(d.ctx, d.cache, chart_r, false, false, 16.0, d.glass_backdrop.as_ref())?;
+    draw_glass_card_frosted(d.ctx, d.cache, chart_r, false, false, 16.0, d.is_dark)?;
     let hdr_fmt = d.gfx.create_text_format(12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
     draw_single_line(
         d.ctx,
@@ -1701,9 +1807,10 @@ fn render_humidity_detail(
         D2D_RECT_F { left: pad + 8.0, top: y + 34.0, right: pad + card_w - 8.0, bottom: y + chart_h - 10.0 },
         &vals,
         &labels,
-        rgba(0.45, 0.85, 0.96, 0.94),
+        if d.is_dark { rgba(0.45, 0.85, 0.96, 0.94) } else { rgba(0.02, 0.48, 0.78, 0.94) },
         "%",
         Some((0.0, 100.0)),
+        d.is_dark,
     )?;
     y += chart_h + 12.0;
 
@@ -1730,13 +1837,14 @@ fn render_sunrise_detail(
 
     let arc_h = 196.0;
     let arc_r = D2D_RECT_F { left: pad, top: y, right: pad + card_w, bottom: y + arc_h };
-    draw_glass_card_frosted(d.ctx, d.cache, arc_r, false, false, 16.0, d.glass_backdrop.as_ref())?;
+    draw_glass_card_frosted(d.ctx, d.cache, arc_r, false, false, 16.0, d.is_dark)?;
     draw_solar_arc(
         d.ctx,
         Some(d.cache),
         D2D_RECT_F { left: pad + 20.0, top: y + 18.0, right: pad + card_w - 20.0, bottom: y + 148.0 },
         progress,
         false,
+        d.is_dark,
     )?;
 
     let lbl_fmt = d.gfx.create_text_format(11.0, DWRITE_FONT_WEIGHT_NORMAL)?;
@@ -1778,7 +1886,7 @@ fn render_sunrise_detail(
 
     let info_h = 112.0;
     let info_r = D2D_RECT_F { left: pad, top: y, right: pad + card_w, bottom: y + info_h };
-    draw_glass_card_frosted(d.ctx, d.cache, info_r, false, false, 16.0, d.glass_backdrop.as_ref())?;
+    draw_glass_card_frosted(d.ctx, d.cache, info_r, false, false, 16.0, d.is_dark)?;
     let daylight = format_daylight_duration(sr, ss);
     let rows = [
         (i18n::weather_daylight_dur(d.lang), daylight),
@@ -1834,7 +1942,7 @@ fn render_uv_detail(
     let mut y = y0 + 2.0;
     let hero_h = 122.0;
     let hero_r = D2D_RECT_F { left: pad, top: y, right: pad + card_w, bottom: y + hero_h };
-    draw_glass_card_frosted(d.ctx, d.cache, hero_r, false, false, 16.0, d.glass_backdrop.as_ref())?;
+    draw_glass_card_frosted(d.ctx, d.cache, hero_r, false, false, 16.0, d.is_dark)?;
 
     let big_fmt = d.gfx.create_text_format(36.0, DWRITE_FONT_WEIGHT_LIGHT)?;
     let risk_fmt = d.gfx.create_text_format(15.0, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
@@ -1884,7 +1992,7 @@ fn render_uv_detail(
 
     let chart_h = 200.0;
     let chart_r = D2D_RECT_F { left: pad, top: y, right: pad + card_w, bottom: y + chart_h };
-    draw_glass_card_frosted(d.ctx, d.cache, chart_r, false, false, 16.0, d.glass_backdrop.as_ref())?;
+    draw_glass_card_frosted(d.ctx, d.cache, chart_r, false, false, 16.0, d.is_dark)?;
     let hdr_fmt = d.gfx.create_text_format(12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
     draw_single_line(
         d.ctx,
@@ -1903,9 +2011,10 @@ fn render_uv_detail(
         D2D_RECT_F { left: pad + 8.0, top: y + 34.0, right: pad + card_w - 8.0, bottom: y + chart_h - 10.0 },
         &vals,
         &labels,
-        rgba(1.0, 0.78, 0.28, 0.96),
+        if d.is_dark { rgba(1.0, 0.78, 0.28, 0.96) } else { rgba(0.88, 0.46, 0.02, 0.96) },
         "",
         Some((0.0, vals.iter().copied().fold(6.0f32, f32::max).max(6.0))),
+        d.is_dark,
     )?;
     y += chart_h + 12.0;
     let _ = tm;
@@ -1926,7 +2035,7 @@ fn render_pressure_detail(
     let mut y = y0 + 2.0;
     let hero_h = 88.0;
     let hero_r = D2D_RECT_F { left: pad, top: y, right: pad + card_w, bottom: y + hero_h };
-    draw_glass_card_frosted(d.ctx, d.cache, hero_r, false, false, 16.0, d.glass_backdrop.as_ref())?;
+    draw_glass_card_frosted(d.ctx, d.cache, hero_r, false, false, 16.0, d.is_dark)?;
 
     let big_fmt = d.gfx.create_text_format(34.0, DWRITE_FONT_WEIGHT_LIGHT)?;
     let sub_fmt = d.gfx.create_text_format(12.0, DWRITE_FONT_WEIGHT_NORMAL)?;
@@ -1953,7 +2062,7 @@ fn render_pressure_detail(
 
     let chart_h = 200.0;
     let chart_r = D2D_RECT_F { left: pad, top: y, right: pad + card_w, bottom: y + chart_h };
-    draw_glass_card_frosted(d.ctx, d.cache, chart_r, false, false, 16.0, d.glass_backdrop.as_ref())?;
+    draw_glass_card_frosted(d.ctx, d.cache, chart_r, false, false, 16.0, d.is_dark)?;
     let hdr_fmt = d.gfx.create_text_format(12.5, DWRITE_FONT_WEIGHT_SEMI_BOLD)?;
     draw_single_line(
         d.ctx,
@@ -1972,9 +2081,10 @@ fn render_pressure_detail(
         D2D_RECT_F { left: pad + 8.0, top: y + 34.0, right: pad + card_w - 8.0, bottom: y + chart_h - 10.0 },
         &vals,
         &labels,
-        rgba(0.68, 0.80, 1.0, 0.94),
+        if d.is_dark { rgba(0.68, 0.80, 1.0, 0.94) } else { rgba(0.16, 0.36, 0.78, 0.94) },
         "",
         None,
+        d.is_dark,
     )?;
     y += chart_h + 12.0;
     let _ = tm;

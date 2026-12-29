@@ -178,11 +178,6 @@ impl VsyncPacer {
         }
     }
 
-    #[allow(dead_code)]
-    pub fn ack_tick(&self) {
-        self.tick_pending.store(false, Ordering::Release);
-    }
-
     pub fn shutdown(&mut self) {
         {
             let (lock, cv) = &*self.shared;
@@ -211,14 +206,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn vsync_pacer_activates_acks_and_shuts_down_cleanly() {
+    fn vsync_pacer_activates_and_shuts_down_cleanly() {
         let mut pacer = VsyncPacer::spawn(HWND::default());
         pacer.set_active(false);
-        pacer.ack_tick();
         pacer.set_active(true);
         std::thread::sleep(Duration::from_millis(20));
         pacer.set_active(false);
-        pacer.ack_tick();
         pacer.shutdown();
     }
 

@@ -3,6 +3,9 @@ use windows::core::w;
 use windows::Win32::Graphics::Direct2D::Common::D2D1_COLOR_F;
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 
+pub const FLUENT_CONTROL_RADIUS: f32 = 4.0;
+pub const FLUENT_CARD_RADIUS: f32 = 8.0;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolvedTheme {
     Dark,
@@ -10,14 +13,10 @@ pub enum ResolvedTheme {
 }
 
 #[derive(Debug, Clone, Copy)]
-#[allow(dead_code)]
 pub struct ThemePalette {
     pub text_primary: D2D1_COLOR_F,
     pub text_secondary: D2D1_COLOR_F,
     pub text_muted: D2D1_COLOR_F,
-    pub hover_bg: D2D1_COLOR_F,
-    pub hover_border: D2D1_COLOR_F,
-    pub icon_primary: D2D1_COLOR_F,
     pub icon_sun: D2D1_COLOR_F,
     pub icon_cloud: D2D1_COLOR_F,
     pub art_bg: D2D1_COLOR_F,
@@ -27,79 +26,94 @@ pub struct ThemePalette {
     pub flyout_bg_acrylic: D2D1_COLOR_F,
     pub flyout_bg_solid: D2D1_COLOR_F,
     pub flyout_border: D2D1_COLOR_F,
-    pub card_bg: D2D1_COLOR_F,
     pub card_border: D2D1_COLOR_F,
     pub button_bg: D2D1_COLOR_F,
     pub button_hover_bg: D2D1_COLOR_F,
     pub accent_bg: D2D1_COLOR_F,
-    pub accent_hover_bg: D2D1_COLOR_F,
     pub accent_fg: D2D1_COLOR_F,
-    pub input_bg: D2D1_COLOR_F,
-    pub input_border_active: D2D1_COLOR_F,
-    pub lyric_active_bg: D2D1_COLOR_F,
     pub rain_accent: D2D1_COLOR_F,
     pub bar_track: D2D1_COLOR_F,
 }
 
+#[inline]
+fn lerp_f32(a: f32, b: f32, t: f32) -> f32 {
+    a + (b - a) * t
+}
+
+#[inline]
+fn accent_fg_for(r: f32, g: f32, b: f32) -> D2D1_COLOR_F {
+    let lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    if lum > 0.55 {
+        rgba(0.0, 0.0, 0.0, 0.96)
+    } else {
+        rgba(1.0, 1.0, 1.0, 0.98)
+    }
+}
+
 impl ThemePalette {
     pub fn for_theme(theme: ResolvedTheme) -> Self {
+        Self::for_theme_with_accent(theme, detect_windows_accent_color())
+    }
+
+    pub fn for_theme_with_accent(theme: ResolvedTheme, accent_rgb: (f32, f32, f32)) -> Self {
+        let (ar, ag, ab) = (
+            accent_rgb.0.clamp(0.0, 1.0),
+            accent_rgb.1.clamp(0.0, 1.0),
+            accent_rgb.2.clamp(0.0, 1.0),
+        );
         match theme {
-            ResolvedTheme::Dark => Self {
-                text_primary: rgba(0.96, 0.96, 0.97, 0.98),
-                text_secondary: rgba(0.92, 0.92, 0.96, 0.66),
-                text_muted: rgba(0.92, 0.92, 0.96, 0.44),
-                hover_bg: rgba(1.0, 1.0, 1.0, 0.11),
-                hover_border: rgba(1.0, 1.0, 1.0, 0.22),
-                icon_primary: rgba(0.96, 0.96, 0.97, 0.94),
-                icon_sun: rgba(1.0, 0.80, 0.22, 1.0),
-                icon_cloud: rgba(0.94, 0.96, 0.99, 0.96),
-                art_bg: rgba(0.18, 0.82, 0.35, 0.22),
-                art_accent: rgba(0.19, 0.82, 0.35, 0.96),
-                art_border: rgba(1.0, 1.0, 1.0, 0.22),
-                flyout_bg_acrylic: rgba(0.09, 0.09, 0.11, 0.78),
-                flyout_bg_solid: rgba(0.10, 0.10, 0.12, 0.93),
-                flyout_border: rgba(1.0, 1.0, 1.0, 0.20),
-                card_bg: rgba(1.0, 1.0, 1.0, 0.08),
-                card_border: rgba(1.0, 1.0, 1.0, 0.14),
-                button_bg: rgba(1.0, 1.0, 1.0, 0.11),
-                button_hover_bg: rgba(1.0, 1.0, 1.0, 0.19),
-                accent_bg: rgba(0.04, 0.52, 1.0, 0.95),
-                accent_hover_bg: rgba(0.16, 0.58, 1.0, 1.0),
-                accent_fg: rgba(1.0, 1.0, 1.0, 0.98),
-                input_bg: rgba(0.46, 0.46, 0.50, 0.28),
-                input_border_active: rgba(0.04, 0.52, 1.0, 0.95),
-                lyric_active_bg: rgba(1.0, 1.0, 1.0, 0.12),
-                rain_accent: rgba(0.39, 0.82, 1.0, 0.96),
-                bar_track: rgba(1.0, 1.0, 1.0, 0.20),
-            },
-            ResolvedTheme::Light => Self {
-                text_primary: rgba(0.08, 0.10, 0.14, 0.96),
-                text_secondary: rgba(0.24, 0.28, 0.36, 0.84),
-                text_muted: rgba(0.36, 0.41, 0.50, 0.72),
-                hover_bg: rgba(1.0, 1.0, 1.0, 0.78),
-                hover_border: rgba(0.08, 0.12, 0.22, 0.14),
-                icon_primary: rgba(0.09, 0.11, 0.16, 0.92),
-                icon_sun: rgba(0.95, 0.55, 0.0, 1.0),
-                icon_cloud: rgba(0.32, 0.40, 0.52, 0.94),
-                art_bg: rgba(0.14, 0.68, 0.30, 0.18),
-                art_accent: rgba(0.10, 0.58, 0.24, 0.96),
-                art_border: rgba(0.08, 0.12, 0.22, 0.16),
-                flyout_bg_acrylic: rgba(0.95, 0.96, 0.99, 0.84),
-                flyout_bg_solid: rgba(0.96, 0.97, 0.99, 0.96),
-                flyout_border: rgba(0.08, 0.12, 0.22, 0.13),
-                card_bg: rgba(1.0, 1.0, 1.0, 0.78),
-                card_border: rgba(0.08, 0.12, 0.22, 0.10),
-                button_bg: rgba(0.08, 0.12, 0.22, 0.065),
-                button_hover_bg: rgba(0.08, 0.12, 0.22, 0.13),
-                accent_bg: rgba(0.00, 0.40, 0.90, 0.96),
-                accent_hover_bg: rgba(0.00, 0.34, 0.80, 1.0),
-                accent_fg: rgba(1.0, 1.0, 1.0, 0.98),
-                input_bg: rgba(0.08, 0.12, 0.22, 0.07),
-                input_border_active: rgba(0.00, 0.40, 0.90, 0.96),
-                lyric_active_bg: rgba(0.08, 0.12, 0.22, 0.08),
-                rain_accent: rgba(0.00, 0.42, 0.88, 0.96),
-                bar_track: rgba(0.08, 0.12, 0.22, 0.14),
-            },
+            ResolvedTheme::Dark => {
+                let acc_r = lerp_f32(ar, 1.0, 0.28);
+                let acc_g = lerp_f32(ag, 1.0, 0.28);
+                let acc_b = lerp_f32(ab, 1.0, 0.28);
+                let accent_bg = rgba(acc_r, acc_g, acc_b, 0.96);
+                Self {
+                    text_primary: rgba(1.0, 1.0, 1.0, 1.0),
+                    text_secondary: rgba(1.0, 1.0, 1.0, 0.786),
+                    text_muted: rgba(1.0, 1.0, 1.0, 0.544),
+                    icon_sun: rgba(1.0, 0.80, 0.22, 1.0),
+                    icon_cloud: rgba(0.94, 0.96, 0.99, 0.96),
+                    art_bg: rgba(acc_r, acc_g, acc_b, 0.18),
+                    art_accent: accent_bg,
+                    art_border: rgba(1.0, 1.0, 1.0, 0.09),
+                    flyout_bg_acrylic: rgba(0.03, 0.035, 0.05, 0.38),
+                    flyout_bg_solid: rgba(0.125, 0.125, 0.125, 0.97),
+                    flyout_border: rgba(1.0, 1.0, 1.0, 0.09),
+                    card_border: rgba(1.0, 1.0, 1.0, 0.09),
+                    button_bg: rgba(1.0, 1.0, 1.0, 0.061),
+                    button_hover_bg: rgba(1.0, 1.0, 1.0, 0.084),
+                    accent_bg,
+                    accent_fg: accent_fg_for(acc_r, acc_g, acc_b),
+                    rain_accent: rgba(0.38, 0.80, 1.0, 0.96),
+                    bar_track: rgba(1.0, 1.0, 1.0, 0.14),
+                }
+            }
+            ResolvedTheme::Light => {
+                let acc_r = lerp_f32(ar, 0.0, 0.08);
+                let acc_g = lerp_f32(ag, 0.0, 0.08);
+                let acc_b = lerp_f32(ab, 0.0, 0.08);
+                let accent_bg = rgba(acc_r, acc_g, acc_b, 0.98);
+                Self {
+                    text_primary: rgba(0.0, 0.0, 0.0, 0.896),
+                    text_secondary: rgba(0.0, 0.0, 0.0, 0.606),
+                    text_muted: rgba(0.0, 0.0, 0.0, 0.446),
+                    icon_sun: rgba(0.92, 0.52, 0.0, 1.0),
+                    icon_cloud: rgba(0.32, 0.40, 0.52, 0.94),
+                    art_bg: rgba(acc_r, acc_g, acc_b, 0.14),
+                    art_accent: accent_bg,
+                    art_border: rgba(0.0, 0.0, 0.0, 0.08),
+                    flyout_bg_acrylic: rgba(0.94, 0.95, 0.97, 0.24),
+                    flyout_bg_solid: rgba(0.953, 0.953, 0.953, 0.97),
+                    flyout_border: rgba(0.0, 0.0, 0.0, 0.065),
+                    card_border: rgba(0.0, 0.0, 0.0, 0.058),
+                    button_bg: rgba(1.0, 1.0, 1.0, 0.70),
+                    button_hover_bg: rgba(0.976, 0.976, 0.976, 0.55),
+                    accent_bg,
+                    accent_fg: accent_fg_for(acc_r, acc_g, acc_b),
+                    rain_accent: rgba(0.0, 0.42, 0.86, 0.96),
+                    bar_track: rgba(0.0, 0.0, 0.0, 0.12),
+                }
+            }
         }
     }
 }

@@ -1,9 +1,9 @@
 [package]
 name = "catget"
-version = "0.4.0"
+version = "0.5.0"
 edition = "2021"
 build = "build.rs"
-description = "Catget — Lightweight native Windows 10/11 Liquid Glass taskbar widgets for Weather and Music with synced lyrics"
+description = "Catget — Lightweight native Windows 10/11 Fluent 2 taskbar widgets for Weather and Music with synced lyrics"
 
 [[bin]]
 name = "catget"
@@ -23,8 +23,6 @@ toml = "0.8"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
-raw-window-handle = "0.6"
-wry = "0.47"
 windows-core = "0.58"
 
 [dependencies.windows]

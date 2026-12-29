@@ -7,7 +7,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, FindWindowExW,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DestroyMenu, FindWindowExW,
     GetCursorPos, GetForegroundWindow, GetParent, GetWindow, GetWindowLongPtrW, GetWindowRect,
     IsWindow, IsWindowVisible, LoadCursorW, RegisterClassW, SetForegroundWindow, SetParent,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu, CS_HREDRAW, CS_VREDRAW,
@@ -416,14 +416,4 @@ pub fn open_path_with_shell(path: &std::path::Path) {
             SW_SHOWNORMAL,
         );
     }
-}
-
-#[allow(dead_code)]
-pub fn default_wnd_proc(
-    hwnd: HWND,
-    msg: u32,
-    wparam: windows::Win32::Foundation::WPARAM,
-    lparam: windows::Win32::Foundation::LPARAM,
-) -> windows::Win32::Foundation::LRESULT {
-    unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
 }

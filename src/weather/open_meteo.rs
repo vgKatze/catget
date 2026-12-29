@@ -5,7 +5,6 @@ use crate::weather::types::{
 };
 use anyhow::{anyhow, Context, Result};
 use serde::Deserialize;
-use tokio::sync::mpsc;
 use tracing::debug;
 
 const GEOCODE_URL: &str = "https://geocoding-api.open-meteo.com/v1/search";
@@ -124,35 +123,6 @@ struct AirQualityCurrent {
     nitrogen_dioxide: Option<f32>,
     ozone: Option<f32>,
     carbon_monoxide: Option<f32>,
-}
-
-#[derive(Debug)]
-#[allow(dead_code)]
-pub enum WeatherCommand {
-    Refresh,
-    UpdateConfig(crate::config::WeatherConfig),
-    Shutdown,
-}
-
-#[derive(Clone)]
-#[allow(dead_code)]
-pub struct WeatherServiceHandle {
-    tx: mpsc::UnboundedSender<WeatherCommand>,
-}
-
-#[allow(dead_code)]
-impl WeatherServiceHandle {
-    pub fn request_refresh(&self) {
-        let _ = self.tx.send(WeatherCommand::Refresh);
-    }
-
-    pub fn update_config(&self, cfg: crate::config::WeatherConfig) {
-        let _ = self.tx.send(WeatherCommand::UpdateConfig(cfg));
-    }
-
-    pub fn shutdown(&self) {
-        let _ = self.tx.send(WeatherCommand::Shutdown);
-    }
 }
 
 pub async fn fetch_open_meteo_for_coords(
@@ -653,8 +623,8 @@ mod tests {
         }"#;
         let list = parse_city_suggestions_json(json).expect("suggestions");
         assert_eq!(list.len(), 2);
-        assert_eq!(list[0].display_label(), "Kadikoy, Istanbul, Türkiye");
+        assert_eq!(list[0].name, "Kadikoy");
         assert_eq!(list[0].secondary_label(), "Istanbul, Türkiye");
-        assert_eq!(list[1].display_label(), "Istanbul, Türkiye");
+        assert_eq!(list[1].name, "Istanbul");
     }
 }

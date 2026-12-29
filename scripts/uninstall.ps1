@@ -25,6 +25,7 @@ if (Test-Path $UninstallExe) {
 
 # Fallback manual cleanup if no setup/uninstall binary exists.
 Get-Process -Name "catget" -ErrorAction SilentlyContinue | Stop-Process -Force
+Get-Process -Name "catget-settings" -ErrorAction SilentlyContinue | Stop-Process -Force
 Get-Process -Name "taskbar-widgets" -ErrorAction SilentlyContinue | Stop-Process -Force
 Start-Sleep -Milliseconds 300
 Remove-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run" -Name "Catget" -ErrorAction SilentlyContinue

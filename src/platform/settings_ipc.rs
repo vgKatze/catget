@@ -9,7 +9,7 @@ use crate::weather::types::CitySuggestion;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Default)]
 pub struct LivePreviewSnapshot {
     pub weather_temp: String,
     pub weather_city: String,
@@ -62,8 +62,6 @@ pub struct SettingsStatePayload {
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum SettingsServerMessage {
     State { payload: SettingsStatePayload },
-    #[allow(dead_code)]
-    SelectTab { tab: String },
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -443,11 +441,31 @@ mod tests {
 
     #[test]
     fn state_message_serializes_with_type_tag() {
-        let msg = SettingsServerMessage::SelectTab {
-            tab: "weather".to_string(),
+        let msg = SettingsServerMessage::State {
+            payload: SettingsStatePayload {
+                config: Config::default(),
+                resolved_theme: "dark",
+                backdrop_supported: true,
+                move_mode: false,
+                accent_rgb: [0.0, 0.47, 0.83],
+                version: "0.5.0",
+                config_path: "config.toml".to_string(),
+                lyrics_cache_path: "lyrics".to_string(),
+                locating: false,
+                location_error: None,
+                city_suggestions: Vec::new(),
+                city_search_loading: false,
+                available_media_apps: Vec::new(),
+                available_audio_apps: Vec::new(),
+                update: UpdateState::initial("0.5.0"),
+                weather_is_default_advanced: true,
+                music_is_default_advanced: true,
+                has_saved_weather_custom: false,
+                has_saved_music_custom: false,
+                preview: LivePreviewSnapshot::default(),
+            },
         };
         let v = serde_json::to_value(msg).expect("serialize");
-        assert_eq!(v["type"], "selectTab");
-        assert_eq!(v["tab"], "weather");
+        assert_eq!(v["type"], "state");
     }
 }

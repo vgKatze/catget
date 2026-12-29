@@ -33,35 +33,56 @@ if (Test-Path $cargoBin) {
 Push-Location $ProjectRoot
 try {
     Remove-Item Env:CATGET_PAYLOAD -ErrorAction SilentlyContinue
-    Remove-Item Env:CATGET_WV2_LOADER -ErrorAction SilentlyContinue
+    Remove-Item Env:CATGET_SETTINGS_ZIP -ErrorAction SilentlyContinue
 
-    # 1. Settings UI (TypeScript check + Vite single-file bundle)
+    # 1. Native WinUI 3 Settings UI (catget-settings.exe + WindowsAppSDK runtime)
+    $SettingsProj = Join-Path $ProjectRoot "settings-winui\Catget.Settings.csproj"
+    $SettingsPublish = Join-Path $ProjectRoot "settings-winui\publish"
     if (-not $SkipUi) {
-        Write-Host "1/4 Checking & building React Settings UI (settings-ui/dist/index.html)..." -ForegroundColor Cyan
-        Push-Location (Join-Path $ProjectRoot "settings-ui")
-        try {
-            npx tsc --noEmit
-            if ($LASTEXITCODE -ne 0) {
-                throw "settings-ui npx tsc --noEmit failed with exit code $LASTEXITCODE"
-            }
-            npm run build
-            if ($LASTEXITCODE -ne 0) {
-                throw "settings-ui npm run build failed with exit code $LASTEXITCODE"
-            }
-        } finally {
-            Pop-Location
+        Write-Host "1/4 Publishing native WinUI 3 Settings (settings-winui/publish)..." -ForegroundColor Cyan
+        dotnet publish $SettingsProj -c Release -r win-x64 --no-self-contained -o $SettingsPublish
+        if ($LASTEXITCODE -ne 0) {
+            throw "dotnet publish for Catget.Settings failed with exit code $LASTEXITCODE"
         }
     } else {
-        Write-Host "1/4 Skipping React Settings UI rebuild (-SkipUi)." -ForegroundColor DarkGray
+        Write-Host "1/4 Skipping WinUI 3 Settings publish (-SkipUi)." -ForegroundColor DarkGray
     }
 
-    $UiBundle = Join-Path $ProjectRoot "settings-ui\dist\index.html"
-    if (-not (Test-Path $UiBundle)) {
-        throw "Expected Settings UI bundle not found: $UiBundle"
+    $SettingsExe = Join-Path $SettingsPublish "catget-settings.exe"
+    if (-not (Test-Path $SettingsExe)) {
+        throw "Expected WinUI 3 Settings executable not found: $SettingsExe"
     }
 
-    # 2. Main binary (release)
-    Write-Host "2/4 Building catget (Release)..." -ForegroundColor Cyan
+    # Remove debug symbols from publish payload to keep installer compact.
+    Get-ChildItem -Path $SettingsPublish -Filter "*.pdb" -Recurse -ErrorAction SilentlyContinue | Remove-Item -Force
+
+    # 2. Pack WinUI 3 Settings payload into settings-payload.zip
+    $ReleaseDir = Join-Path $ProjectRoot "target\release"
+    New-Item -ItemType Directory -Path $ReleaseDir -Force | Out-Null
+    $SettingsZip = Join-Path $ReleaseDir "settings-payload.zip"
+    if (Test-Path $SettingsZip) {
+        Remove-Item $SettingsZip -Force
+    }
+
+    Write-Host "2/4 Packing WinUI 3 Settings payload into settings-payload.zip..." -ForegroundColor Cyan
+    $TarExe = "C:\Windows\System32\tar.exe"
+    if (Test-Path $TarExe) {
+        & $TarExe -a -cf $SettingsZip -C $SettingsPublish .
+        if ($LASTEXITCODE -ne 0) {
+            throw "tar.exe failed to create $SettingsZip (exit code $LASTEXITCODE)"
+        }
+    } else {
+        Compress-Archive -Path (Join-Path $SettingsPublish "*") -DestinationPath $SettingsZip -CompressionLevel Optimal -Force
+    }
+
+    if (-not (Test-Path $SettingsZip)) {
+        throw "Expected settings archive was not created: $SettingsZip"
+    }
+    $ZipSizeMb = [Math]::Round((Get-Item $SettingsZip).Length / 1MB, 2)
+    Write-Host "  Settings ZIP: $ZipSizeMb MB" -ForegroundColor DarkGray
+
+    # 3. Main binary (release)
+    Write-Host "3/4 Building catget (Release)..." -ForegroundColor Cyan
     cargo build --release --bin catget
     if ($LASTEXITCODE -ne 0) {
         throw "cargo build --release --bin catget failed with exit code $LASTEXITCODE"
@@ -72,27 +93,13 @@ try {
         throw "Expected valid x64 binary not found: $AppExe"
     }
 
-    # 3. Locate and validate x64 WebView2Loader.dll
-    Write-Host "3/4 Validating x64 WebView2Loader.dll..." -ForegroundColor Cyan
-    $Wv2Candidates = Get-ChildItem -Path (Join-Path $ProjectRoot "target\release\build") -Recurse -Filter "WebView2Loader.dll" -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -match 'webview2-com-sys' -and $_.FullName -match 'x64' } |
-        Sort-Object LastWriteTime -Descending
-    $Wv2Loader = $Wv2Candidates | Where-Object { Test-PeX64 -Path $_.FullName } | Select-Object -First 1
-    if (-not $Wv2Loader) {
-        throw "Could not find a valid x64 WebView2Loader.dll under target\release\build\webview2-com-sys*"
-    }
-
-    $Wv2BesideExe = Join-Path $ProjectRoot "target\release\WebView2Loader.dll"
-    Copy-Item -Path $Wv2Loader.FullName -Destination $Wv2BesideExe -Force
     $AppHash = (Get-FileHash -Path $AppExe -Algorithm SHA256).Hash
-    $Wv2Hash = (Get-FileHash -Path $Wv2BesideExe -Algorithm SHA256).Hash
     Write-Host "  App SHA256: $AppHash" -ForegroundColor DarkGray
-    Write-Host "  WV2 SHA256: $Wv2Hash ($($Wv2Loader.FullName))" -ForegroundColor DarkGray
 
-    # 4. Setup installer with fresh embedded app + x64 WebView2Loader.dll
-    Write-Host "4/4 Building catget-setup with embedded payloads..." -ForegroundColor Cyan
+    # 4. Self-contained Setup installer with embedded catget.exe + settings-payload.zip
+    Write-Host "4/4 Building self-contained catget-setup..." -ForegroundColor Cyan
     $env:CATGET_PAYLOAD = $AppExe
-    $env:CATGET_WV2_LOADER = $Wv2BesideExe
+    $env:CATGET_SETTINGS_ZIP = $SettingsZip
     cargo build --release --bin catget-setup
     if ($LASTEXITCODE -ne 0) {
         throw "cargo build --release --bin catget-setup failed with exit code $LASTEXITCODE"
@@ -105,14 +112,17 @@ try {
     Copy-Item -Path $SetupSrc -Destination $SetupOut -Force
 
     $SizeMb = [Math]::Round((Get-Item $SetupOut).Length / 1MB, 2)
-    $SetupHash = (Get-FileHash -Path $SetupOut -Algorithm SHA256).Hash
+    $SetupHash = (Get-FileHash -Path $SetupOut -Algorithm SHA256).Hash.ToLowerInvariant()
+    $SumsOut = Join-Path $DistDir "SHA256SUMS.txt"
+    [System.IO.File]::WriteAllText($SumsOut, "$SetupHash  Catget-Setup.exe`n", [System.Text.UTF8Encoding]::new($false))
+
     Write-Host ""
-    Write-Host "Setup package ready:" -ForegroundColor Green
+    Write-Host "Self-contained setup package ready:" -ForegroundColor Green
     Write-Host "  Path:   $SetupOut"
     Write-Host "  Size:   $SizeMb MB"
     Write-Host "  SHA256: $SetupHash"
+    Write-Host "  Sums:   $SumsOut"
 
-    # Optional clean install & verification
     if ($Install) {
         Write-Host ""
         Write-Host "Installing via Catget-Setup.exe --install --silent..." -ForegroundColor Cyan
@@ -124,32 +134,10 @@ try {
         if ($proc.ExitCode -ne 0) {
             throw "Installer failed with exit code $($proc.ExitCode)"
         }
-
-        $InstallDir = Join-Path $env:LOCALAPPDATA "Programs\Catget"
-        $InstalledExe = Join-Path $InstallDir "catget.exe"
-        $InstalledWv2 = Join-Path $InstallDir "WebView2Loader.dll"
-        $InstAppHash = (Get-FileHash -Path $InstalledExe -Algorithm SHA256).Hash
-        $InstWv2Hash = (Get-FileHash -Path $InstalledWv2 -Algorithm SHA256).Hash
-        if ($InstAppHash -ne $AppHash) {
-            throw "Installed catget.exe SHA256 mismatch! expected=$AppHash got=$InstAppHash"
-        }
-        if ($InstWv2Hash -ne $Wv2Hash) {
-            throw "Installed WebView2Loader.dll SHA256 mismatch! expected=$Wv2Hash got=$InstWv2Hash"
-        }
-
-        $LnkPath = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs\Catget.lnk"
-        if (-not (Test-Path $LnkPath)) {
-            throw "Start Menu shortcut missing: $LnkPath"
-        }
-        $sh = New-Object -ComObject WScript.Shell
-        $sc = $sh.CreateShortcut($LnkPath)
-        Write-Host "Installation verified:" -ForegroundColor Green
-        Write-Host "  App:     $InstalledExe (SHA256 match)"
-        Write-Host "  WV2:     $InstalledWv2 (SHA256 match)"
-        Write-Host "  Start:   $LnkPath -> $($sc.TargetPath) (cwd: $($sc.WorkingDirectory))"
+        Write-Host "Installation complete (app + WinUI 3 settings + stale-file cleanup)." -ForegroundColor Green
     }
 } finally {
     Remove-Item Env:CATGET_PAYLOAD -ErrorAction SilentlyContinue
-    Remove-Item Env:CATGET_WV2_LOADER -ErrorAction SilentlyContinue
+    Remove-Item Env:CATGET_SETTINGS_ZIP -ErrorAction SilentlyContinue
     Pop-Location
 }

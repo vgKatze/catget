@@ -5,34 +5,13 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rustc-check-cfg=cfg(has_embedded_payload)");
-    println!("cargo:rustc-check-cfg=cfg(has_embedded_wv2_loader)");
+    println!("cargo:rustc-check-cfg=cfg(has_embedded_settings_zip)");
     println!("cargo:rerun-if-env-changed=CATGET_PAYLOAD");
-    println!("cargo:rerun-if-env-changed=CATGET_WV2_LOADER");
+    println!("cargo:rerun-if-env-changed=CATGET_SETTINGS_ZIP");
     println!("cargo:rerun-if-env-changed=TASKBAR_WIDGETS_PAYLOAD");
-    println!("cargo:rerun-if-env-changed=TASKBAR_WIDGETS_WV2_LOADER");
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=Cargo.toml");
-    println!("cargo:rerun-if-changed=settings-ui/dist/index.html");
-
-    if let Ok(loader) = env::var("CATGET_WV2_LOADER").or_else(|_| env::var("TASKBAR_WIDGETS_WV2_LOADER")) {
-        let loader_path = PathBuf::from(&loader);
-        if !loader_path.is_file() {
-            panic!("CATGET_WV2_LOADER does not exist: {loader}");
-        }
-        let bytes = fs::read(&loader_path)
-            .unwrap_or_else(|e| panic!("Failed to read CATGET_WV2_LOADER ({loader}): {e}"));
-        if !is_pe_x64(&bytes) {
-            panic!("CATGET_WV2_LOADER is not a valid x64 PE DLL: {loader}");
-        }
-        let hash = sha256_hex(&bytes);
-        let abs = fs::canonicalize(&loader_path).unwrap_or(loader_path);
-        let abs_str = abs.to_string_lossy();
-        let clean = abs_str.strip_prefix(r"\\?\").unwrap_or(&abs_str);
-        println!("cargo:rustc-cfg=has_embedded_wv2_loader");
-        println!("cargo:rustc-env=EMBEDDED_WV2_LOADER={clean}");
-        println!("cargo:rustc-env=EMBEDDED_WV2_SHA256={hash}");
-        println!("cargo:rerun-if-changed={clean}");
-    }
+    println!("cargo:rerun-if-changed=assets/app-icon.ico");
 
     if let Ok(payload) = env::var("CATGET_PAYLOAD").or_else(|_| env::var("TASKBAR_WIDGETS_PAYLOAD")) {
         let payload_path = PathBuf::from(&payload);
@@ -55,13 +34,37 @@ fn main() {
         println!("cargo:rerun-if-changed={clean}");
     }
 
+    if let Ok(zip_env) = env::var("CATGET_SETTINGS_ZIP") {
+        let zip_path = PathBuf::from(&zip_env);
+        if !zip_path.is_file() {
+            panic!("CATGET_SETTINGS_ZIP does not exist: {zip_env}");
+        }
+        let bytes = fs::read(&zip_path)
+            .unwrap_or_else(|e| panic!("Failed to read CATGET_SETTINGS_ZIP ({zip_env}): {e}"));
+        if bytes.len() < 1024 || &bytes[0..4] != b"PK\x03\x04" {
+            panic!("CATGET_SETTINGS_ZIP is too small or not a valid ZIP archive: {zip_env}");
+        }
+        let hash = sha256_hex(&bytes);
+        let abs = fs::canonicalize(&zip_path).unwrap_or(zip_path);
+        let abs_str = abs.to_string_lossy();
+        let clean = abs_str.strip_prefix(r"\\?\").unwrap_or(&abs_str);
+        println!("cargo:rustc-cfg=has_embedded_settings_zip");
+        println!("cargo:rustc-env=EMBEDDED_SETTINGS_ZIP={clean}");
+        println!("cargo:rustc-env=EMBEDDED_SETTINGS_SHA256={hash}");
+        println!("cargo:rerun-if-changed={clean}");
+    }
+
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR missing"));
     let ico_path = out_dir.join("app_icon.ico");
     let rc_path = out_dir.join("app.rc");
     let res_path = out_dir.join("app_res.o");
 
-    if let Err(e) = write_multi_res_ico(&ico_path) {
-        println!("cargo:warning=Failed to generate app_icon.ico: {e}");
+    let brand_ico = Path::new("assets").join("app-icon.ico");
+    if let Err(e) = fs::copy(&brand_ico, &ico_path) {
+        println!(
+            "cargo:warning=Failed to copy {}: {e}",
+            brand_ico.display()
+        );
         return;
     }
 
@@ -142,8 +145,6 @@ END
             println!("cargo:warning=windres not available ({e}); building without embedded icon resource");
         }
     }
-
-    copy_webview2_loader_dll(&out_dir);
 }
 
 fn is_pe_x64(bytes: &[u8]) -> bool {
@@ -227,273 +228,4 @@ fn sha256_hex(data: &[u8]) -> String {
         let _ = write!(&mut out, "{word:08x}");
     }
     out
-}
-
-fn copy_webview2_loader_dll(out_dir: &Path) {
-    // out_dir is typically target/<profile>/build/<pkg>-<hash>/out or target/<profile>/build/<pkg>/<hash>/out
-    let mut profile_dir: Option<PathBuf> = None;
-    for anc in out_dir.ancestors() {
-        if anc.file_name().and_then(|n| n.to_str()) == Some("build") {
-            profile_dir = anc.parent().map(|p| p.to_path_buf());
-            break;
-        }
-    }
-    let Some(profile) = profile_dir else {
-        return;
-    };
-    let build_root = profile.join("build");
-    if let Some(loader) = find_x64_webview2_loader(&build_root) {
-        if let Ok(bytes) = fs::read(&loader) {
-            if !is_pe_x64(&bytes) {
-                println!(
-                    "cargo:warning=Skipping non-x64 WebView2Loader.dll candidate: {}",
-                    loader.display()
-                );
-                return;
-            }
-        }
-        for dst in [
-            profile.join("WebView2Loader.dll"),
-            profile.join("deps").join("WebView2Loader.dll"),
-            out_dir.join("WebView2Loader.dll"),
-        ] {
-            if let Some(parent) = dst.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let _ = fs::copy(&loader, &dst);
-        }
-    }
-}
-
-fn find_x64_webview2_loader(dir: &Path) -> Option<PathBuf> {
-    let entries = fs::read_dir(dir).ok()?;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            if let Some(found) = find_x64_webview2_loader(&path) {
-                return Some(found);
-            }
-        } else if path.file_name().and_then(|n| n.to_str()) == Some("WebView2Loader.dll") {
-            let s = path.to_string_lossy().to_ascii_lowercase();
-            if s.contains("webview2-com-sys") && s.contains("x64") {
-                return Some(path);
-            }
-        }
-    }
-    None
-}
-
-fn write_multi_res_ico(path: &Path) -> std::io::Result<()> {
-    let sizes: [u32; 6] = [16, 32, 48, 64, 128, 256];
-    let mut images: Vec<(u32, Vec<u8>)> = Vec::with_capacity(sizes.len());
-    for &sz in &sizes {
-        images.push((sz, build_ico_dib(sz)));
-    }
-
-    let mut buf: Vec<u8> = Vec::new();
-    // ICONDIR header (6 bytes)
-    buf.extend_from_slice(&0u16.to_le_bytes()); // reserved
-    buf.extend_from_slice(&1u16.to_le_bytes()); // type = icon
-    buf.extend_from_slice(&(images.len() as u16).to_le_bytes()); // count
-
-    let mut offset: u32 = 6 + (images.len() as u32) * 16;
-    for (sz, data) in &images {
-        let dim_byte = if *sz >= 256 { 0u8 } else { *sz as u8 };
-        buf.push(dim_byte); // width
-        buf.push(dim_byte); // height
-        buf.push(0); // color count
-        buf.push(0); // reserved
-        buf.extend_from_slice(&1u16.to_le_bytes()); // planes
-        buf.extend_from_slice(&32u16.to_le_bytes()); // bpp
-        buf.extend_from_slice(&(data.len() as u32).to_le_bytes()); // size in bytes
-        buf.extend_from_slice(&offset.to_le_bytes()); // offset
-        offset += data.len() as u32;
-    }
-
-    for (_, data) in images {
-        buf.extend_from_slice(&data);
-    }
-
-    fs::write(path, buf)
-}
-
-fn build_ico_dib(size: u32) -> Vec<u8> {
-    // 40-byte BITMAPINFOHEADER
-    let mut out = Vec::with_capacity((40 + size * size * 4 + size * ((size + 31) / 32) * 4) as usize);
-    out.extend_from_slice(&40u32.to_le_bytes()); // biSize
-    out.extend_from_slice(&(size as i32).to_le_bytes()); // biWidth
-    out.extend_from_slice(&((size * 2) as i32).to_le_bytes()); // biHeight (XOR + AND)
-    out.extend_from_slice(&1u16.to_le_bytes()); // biPlanes
-    out.extend_from_slice(&32u16.to_le_bytes()); // biBitCount
-    out.extend_from_slice(&0u32.to_le_bytes()); // biCompression = BI_RGB
-    out.extend_from_slice(&(size * size * 4).to_le_bytes()); // biSizeImage
-    out.extend_from_slice(&0i32.to_le_bytes()); // biXPelsPerMeter
-    out.extend_from_slice(&0i32.to_le_bytes()); // biYPelsPerMeter
-    out.extend_from_slice(&0u32.to_le_bytes()); // biClrUsed
-    out.extend_from_slice(&0u32.to_le_bytes()); // biClrImportant
-
-    let ss = if size <= 32 { 2 } else { 1 };
-    let inv_ss = 1.0 / (ss * ss) as f32;
-    let draw_eyes = size >= 24;
-
-    // Bottom-up BGRA rows
-    for row in (0..size).rev() {
-        for col in 0..size {
-            let mut acc_r = 0.0f32;
-            let mut acc_g = 0.0f32;
-            let mut acc_b = 0.0f32;
-            let mut acc_a = 0.0f32;
-            for sy in 0..ss {
-                for sx in 0..ss {
-                    let fx = ((col as f32) + (sx as f32 + 0.5) / ss as f32) * (32.0 / size as f32);
-                    let fy = ((row as f32) + (sy as f32 + 0.5) / ss as f32) * (32.0 / size as f32);
-                    let [r, g, b, a] = sample_catget_icon_rgba(fx, fy, size as f32 / 32.0, draw_eyes);
-                    acc_r += r * a;
-                    acc_g += g * a;
-                    acc_b += b * a;
-                    acc_a += a;
-                }
-            }
-            let a = (acc_a * inv_ss).clamp(0.0, 1.0);
-            let (r, g, b) = if a > 0.001 {
-                (
-                    (acc_r * inv_ss / a).clamp(0.0, 1.0),
-                    (acc_g * inv_ss / a).clamp(0.0, 1.0),
-                    (acc_b * inv_ss / a).clamp(0.0, 1.0),
-                )
-            } else {
-                (0.0, 0.0, 0.0)
-            };
-            let a8 = (a * 255.0).round() as u8;
-            let r8 = (r * 255.0).round() as u8;
-            let g8 = (g * 255.0).round() as u8;
-            let b8 = (b * 255.0).round() as u8;
-            out.extend_from_slice(&[b8, g8, r8, a8]);
-        }
-    }
-
-    // 1-bit AND mask (row stride padded to 4 bytes)
-    let mask_stride = ((size + 31) / 32) * 4;
-    out.resize(out.len() + (mask_stride * size) as usize, 0u8);
-    out
-}
-
-/// Samples Catget's organic minimalist obsidian-plum black cat on a rose-blush Liquid Glass squircle.
-/// Coordinates `fx, fy` live in `[0, 32]`.
-fn sample_catget_icon_rgba(fx: f32, fy: f32, scale: f32, draw_eyes: bool) -> [f32; 4] {
-    let smin = |a: f32, b: f32, k: f32| -> f32 {
-        let h = (0.5 + 0.5 * (b - a) / k).clamp(0.0, 1.0);
-        b * (1.0 - h) + a * h - k * h * (1.0 - h)
-    };
-    let sd_ellipse = |px: f32, py: f32, cx: f32, cy: f32, rx: f32, ry: f32| -> f32 {
-        let nx = (px - cx) / rx;
-        let ny = (py - cy) / ry;
-        let d = nx.hypot(ny);
-        (d - 1.0) * rx.min(ry)
-    };
-    let sd_rot_capsule = |px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32, ra: f32, rb: f32| -> f32 {
-        let pax = px - ax;
-        let pay = py - ay;
-        let bax = bx - ax;
-        let bay = by - ay;
-        let h = ((pax * bax + pay * bay) / (bax * bax + bay * bay)).clamp(0.0, 1.0);
-        let r = ra + (rb - ra) * h;
-        (pax - bax * h).hypot(pay - bay * h) - r
-    };
-
-    // Squircle SDF centered at (16, 16), half-size 14.2, corner radius 7.0
-    let qx = (fx - 16.0).abs() - 7.2;
-    let qy = (fy - 16.0).abs() - 7.2;
-    let bg_d = (qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0)) - 7.0;
-    let aa = (0.65 / scale).clamp(0.08, 0.72);
-    if bg_d > aa {
-        return [0.0, 0.0, 0.0, 0.0];
-    }
-    let edge_a = ((aa - bg_d) / (aa * 1.45)).clamp(0.0, 1.0);
-
-    // Rose-Blush Quartz diagonal gradient (#FAD4DF -> #F2A7C0 -> #D87A9E)
-    let gt = ((fx * 0.42 + fy * 0.78) / 36.0).clamp(0.0, 1.0);
-    let (mut r, mut g, mut b) = if gt < 0.5 {
-        let u = gt * 2.0;
-        (
-            0.980 + (0.949 - 0.980) * u,
-            0.831 + (0.655 - 0.831) * u,
-            0.875 + (0.753 - 0.875) * u,
-        )
-    } else {
-        let u = (gt - 0.5) * 2.0;
-        (
-            0.949 + (0.847 - 0.949) * u,
-            0.655 + (0.478 - 0.655) * u,
-            0.753 + (0.620 - 0.753) * u,
-        )
-    };
-
-    // Soft warm pearl radial glow behind the cat head for optical depth
-    let bloom_d = ((fx - 15.2) / 13.5).hypot((fy - 11.8) / 12.0);
-    let bloom_a = ((1.0 - bloom_d).clamp(0.0, 1.0)).powi(2) * 0.34;
-    r = r * (1.0 - bloom_a) + 1.0 * bloom_a;
-    g = g * (1.0 - bloom_a) + 0.941 * bloom_a;
-    b = b * (1.0 - bloom_a) + 0.961 * bloom_a;
-
-    // Minimalist organic cat silhouette (deep obsidian-plum #14121B)
-    let mx = (fx - 16.0).abs(); // symmetric across x = 16
-    let head_d = sd_ellipse(mx, fy, 0.0, 17.5, 8.6, 7.1);
-    let cheek_d = sd_ellipse(mx, fy, 3.6, 18.8, 5.6, 4.9);
-    let ear_d = sd_rot_capsule(mx, fy, 5.3, 13.8, 8.0, 6.8, 3.3, 1.15);
-    let neck_d = sd_ellipse(mx, fy, 0.0, 27.6, 10.6, 6.6);
-    let mut cat_d = smin(head_d, cheek_d, 2.2);
-    cat_d = smin(cat_d, ear_d, 2.1);
-    cat_d = smin(cat_d, neck_d, 2.6);
-
-    if cat_d < aa {
-        let ca = ((aa - cat_d) / (aa * 1.45)).clamp(0.0, 1.0);
-        // Very subtle warm-rose subsurface sheen near top edge of silhouette
-        let rim = (1.0 - (fy / 26.0).clamp(0.0, 1.0)) * 0.04;
-        let cr = 0.078 + rim * 1.2;
-        let cg = 0.071 + rim * 0.6;
-        let cb = 0.106 + rim * 0.9;
-        r = r * (1.0 - ca) + cr * ca;
-        g = g * (1.0 - ca) + cg * ca;
-        b = b * (1.0 - ca) + cb * ca;
-    }
-
-    // Refined almond-shaped warm pearl eyes (#FFF4F7)
-    if draw_eyes {
-        // Subtle gentle tilt inward for expressive minimalist feline gaze
-        let ex = mx - 3.3;
-        let ey = fy - 17.6;
-        let cos_t = 0.978f32;
-        let sin_t = 0.208f32;
-        let rx = ex * cos_t - ey * sin_t;
-        let ry = ex * sin_t + ey * cos_t;
-        let eye_d = sd_ellipse(rx, ry, 0.0, 0.0, 1.55, 1.02);
-        if eye_d < aa {
-            let ea = ((aa - eye_d) / (aa * 1.35)).clamp(0.0, 1.0);
-            r = r * (1.0 - ea) + 1.0 * ea;
-            g = g * (1.0 - ea) + 0.957 * ea;
-            b = b * (1.0 - ea) + 0.969 * ea;
-        }
-    }
-
-    // Top inner Liquid Glass specular lip
-    if fy > 1.8 && fy < 3.6 && fx > 8.5 && fx < 23.5 {
-        let lip_x = 1.0 - ((fx - 16.0).abs() / 7.5).clamp(0.0, 1.0);
-        let lip_y = 1.0 - ((fy - 2.6).abs() / 0.85).clamp(0.0, 1.0);
-        let la = lip_x * lip_y * 0.42;
-        r = r * (1.0 - la) + 1.0 * la;
-        g = g * (1.0 - la) + 1.0 * la;
-        b = b * (1.0 - la) + 1.0 * la;
-    }
-
-    // Crisp Liquid Glass outer rim highlight
-    if bg_d > -1.05 {
-        let top_bias = (1.0 - (fy / 32.0).clamp(0.0, 1.0)) * 0.45 + 0.55;
-        let ba = ((bg_d + 1.05) / 1.05).clamp(0.0, 1.0) * 0.42 * top_bias;
-        r = r * (1.0 - ba) + 1.0 * ba;
-        g = g * (1.0 - ba) + 0.961 * ba;
-        b = b * (1.0 - ba) + 0.973 * ba;
-    }
-
-    [r, g, b, edge_a]
 }

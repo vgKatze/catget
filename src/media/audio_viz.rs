@@ -84,9 +84,6 @@ pub struct AudioVizSnapshot {
     pub bands: [f32; AUDIO_VIZ_BANDS],
     /// Combined punchy bass energy in `[0.0, 1.0]` for subtle bass-reactive glow/pulse.
     pub bass: f32,
-    /// Overall peak loudness in `[0.0, 1.0]`.
-    #[allow(dead_code)]
-    pub peak: f32,
     /// Current target music app session volume in `[0.0, 1.0]`.
     pub volume: f32,
     /// Current target music app session mute state.
@@ -245,7 +242,6 @@ impl AudioVizService {
         AudioVizSnapshot {
             bands,
             bass: f32::from_bits(self.shared.bass.load(Ordering::Relaxed)).clamp(0.0, 1.0),
-            peak: f32::from_bits(self.shared.peak.load(Ordering::Relaxed)).clamp(0.0, 1.0),
             volume: f32::from_bits(self.shared.volume.load(Ordering::Relaxed)).clamp(0.0, 1.0),
             muted: self.shared.muted.load(Ordering::Relaxed),
             volume_available: self.shared.volume_available.load(Ordering::Relaxed),
@@ -1385,7 +1381,6 @@ mod tests {
         let snap = AudioVizSnapshot::default();
         assert_eq!(snap.bands, [0.0; AUDIO_VIZ_BANDS]);
         assert_eq!(snap.bass, 0.0);
-        assert_eq!(snap.peak, 0.0);
         assert_eq!(snap.volume, 0.0);
         assert!(!snap.muted);
         assert!(!snap.active);

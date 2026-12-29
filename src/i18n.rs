@@ -9,12 +9,6 @@ pub const fn pick<'a>(lang: Language, en: &'a str, tr: &'a str) -> &'a str {
     }
 }
 
-// --- Settings Window ---
-
-pub fn settings_window_title(lang: Language) -> &'static str {
-    pick(lang, "Catget Settings", "Catget Ayarlar")
-}
-
 // --- Shared Weather Location & Search Controls ---
 
 pub fn btn_use_my_location(lang: Language) -> &'static str {
@@ -79,14 +73,8 @@ pub fn music_paused_app(lang: Language, app: &str) -> String {
     }
 }
 
-#[allow(dead_code)]
-pub fn music_playing(lang: Language) -> &'static str {
-    pick(lang, "Spotify · Playing", "Spotify · Çalıyor")
-}
-
-#[allow(dead_code)]
 pub fn music_paused(lang: Language) -> &'static str {
-    pick(lang, "Spotify · Paused", "Spotify · Duraklatıldı")
+    pick(lang, "Paused", "Duraklatıldı")
 }
 
 pub fn music_idle(lang: Language) -> &'static str {
@@ -126,7 +114,7 @@ pub fn music_section_lyrics(lang: Language) -> &'static str {
 }
 
 pub fn music_section_synced(lang: Language) -> &'static str {
-    pick(lang, "Synced Lyrics", "Senkron Sözler")
+    pick(lang, "Lyrics", "Şarkı Sözleri")
 }
 
 pub fn music_section_plain(lang: Language) -> &'static str {
@@ -170,6 +158,10 @@ pub fn music_empty_none(lang: Language) -> &'static str {
 }
 
 // --- Weather Flyout ---
+
+pub fn weather_my_location(lang: Language) -> &'static str {
+    pick(lang, "MY LOCATION", "KONUMUM")
+}
 
 pub fn weather_search_placeholder(lang: Language) -> &'static str {
     pick(lang, "Type city + Enter...", "Şehir yazıp Enter...")

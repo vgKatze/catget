@@ -1,4 +1,3 @@
-use crate::platform::taskbar::Rect;
 use std::time::{Duration, Instant};
 use windows::Foundation::Numerics::Matrix3x2;
 use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
@@ -6,30 +5,6 @@ use windows::Win32::Graphics::Direct2D::Common::{D2D1_COLOR_F, D2D_RECT_F};
 pub fn ease_out_cubic(t: f32) -> f32 {
     let t = t.clamp(0.0, 1.0);
     1.0 - (1.0 - t).powi(3)
-}
-
-#[allow(dead_code)]
-pub fn ease_in_cubic(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t.powi(3)
-}
-
-/// Smooth Hermite interpolation (`manim` smooth rate function): zero derivative at 0 and 1.
-#[allow(dead_code)]
-pub fn smooth_step(t: f32) -> f32 {
-    let x = t.clamp(0.0, 1.0);
-    x * x * (3.0 - 2.0 * x)
-}
-
-/// Symmetric pulse (`0 -> 1 -> 0`) modeled on `manim` `there_and_back` for micro-glow pulses.
-#[allow(dead_code)]
-pub fn there_and_back(t: f32) -> f32 {
-    let x = t.clamp(0.0, 1.0);
-    if x < 0.5 {
-        smooth_step(x * 2.0)
-    } else {
-        smooth_step((1.0 - x) * 2.0)
-    }
 }
 
 /// Linearly interpolates two D2D colors, clamping `t` and every output channel to `[0.0, 1.0]`.
@@ -115,12 +90,6 @@ impl SpringConfig {
         Self::from_visual_duration(0.36, 0.34)
     }
 
-    /// Crisp critically-damped popup close.
-    #[allow(dead_code)]
-    pub fn popup_close() -> Self {
-        Self::from_visual_duration(0.15, 0.0)
-    }
-
     /// Snappy spring for `layoutId` pills (nav pill, segmented control, daily pill).
     pub fn snappy() -> Self {
         Self::from_visual_duration(0.25, 0.18)
@@ -195,10 +164,12 @@ pub fn solve_spring_step(x0: f32, v0: f32, target: f32, cfg: SpringConfig, dt: f
 }
 
 /// Piecewise C1-continuous Hermite cubic segment for `IDCompositionAnimation::AddCubic`.
+#[cfg(test)]
 pub type DCompCubicSegment = (f64, f32, f32, f32, f32);
 
 /// Samples an analytical spring from `start` to `end` over `total_secs` into `segments`
 /// C1-continuous Hermite cubic segments ready for `IDCompositionAnimation::AddCubic`.
+#[cfg(test)]
 pub fn build_dcomp_spring_segments(
     start: f32,
     end: f32,
@@ -280,13 +251,6 @@ impl SpringValue {
             return;
         }
         self.target = target;
-    }
-
-    /// Velocity-preserving retarget with an optional tactile impulse (`ola`-style fluid handoff).
-    #[allow(dead_code)]
-    pub fn retarget_with_impulse(&mut self, target: f32, impulse: f32) {
-        self.set_target(target);
-        self.velocity += impulse;
     }
 
     pub fn impulse(&mut self, dv: f32) {
@@ -606,16 +570,6 @@ impl StaggerWave {
         }
     }
 
-    #[allow(dead_code)]
-    pub fn trigger(&mut self, now: Instant) {
-        self.started_at = Some(now);
-    }
-
-    #[allow(dead_code)]
-    pub fn clear(&mut self) {
-        self.started_at = None;
-    }
-
     /// Returns `(progress_with_bounce, opacity_clamped_0_to_1)` for item `index`.
     pub fn sample(&self, index: usize, now: Instant) -> (f32, f32) {
         let Some(start) = self.started_at else {
@@ -665,135 +619,6 @@ pub fn cubic_ease_in_coeffs(start: f32, end: f32, duration_secs: f32) -> (f32, f
     let dur = duration_secs.max(0.001);
     let dur3 = dur * dur * dur;
     (start, 0.0, 0.0, d / dur3)
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum FlyoutAnimPhase {
-    Hidden,
-    Opening,
-    Open,
-    Closing,
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Clone, Copy)]
-pub struct FlyoutAnimSample {
-    pub opacity: f32,
-    pub scale: f32,
-    pub slide_y_px: f32,
-    pub finished_closing: bool,
-}
-
-#[allow(dead_code)]
-#[derive(Debug, Clone)]
-pub struct FlyoutAnimation {
-    pub phase: FlyoutAnimPhase,
-    pub target_rect: Rect,
-    pub opens_above: bool,
-    started_at: Option<Instant>,
-    open_duration: Duration,
-    close_duration: Duration,
-}
-
-impl Default for FlyoutAnimation {
-    fn default() -> Self {
-        Self {
-            phase: FlyoutAnimPhase::Hidden,
-            target_rect: Rect::default(),
-            opens_above: true,
-            started_at: None,
-            open_duration: Duration::from_millis(210),
-            close_duration: Duration::from_millis(140),
-        }
-    }
-}
-
-#[allow(dead_code)]
-impl FlyoutAnimation {
-    pub fn start_open(&mut self, target_rect: Rect, opens_above: bool, now: Instant) {
-        self.target_rect = target_rect;
-        self.opens_above = opens_above;
-        self.phase = FlyoutAnimPhase::Opening;
-        self.started_at = Some(now);
-    }
-
-    pub fn start_close(&mut self, now: Instant) {
-        if matches!(self.phase, FlyoutAnimPhase::Hidden | FlyoutAnimPhase::Closing) {
-            return;
-        }
-        self.phase = FlyoutAnimPhase::Closing;
-        self.started_at = Some(now);
-    }
-
-    pub fn snap_hidden(&mut self) {
-        self.phase = FlyoutAnimPhase::Hidden;
-        self.started_at = None;
-    }
-
-    pub fn is_animating(&self) -> bool {
-        matches!(self.phase, FlyoutAnimPhase::Opening | FlyoutAnimPhase::Closing)
-    }
-
-    pub fn sample(&mut self, now: Instant, scale_dpi: f32) -> FlyoutAnimSample {
-        // Above bottom taskbar: slide up from +14px -> 0 on open.
-        // Below top taskbar: slide down from -14px -> 0 on open.
-        let dir = if self.opens_above { 1.0 } else { -1.0 };
-
-        match self.phase {
-            FlyoutAnimPhase::Hidden => FlyoutAnimSample {
-                opacity: 0.0,
-                scale: 0.95,
-                slide_y_px: 14.0 * scale_dpi * dir,
-                finished_closing: false,
-            },
-            FlyoutAnimPhase::Open => FlyoutAnimSample {
-                opacity: 1.0,
-                scale: 1.0,
-                slide_y_px: 0.0,
-                finished_closing: false,
-            },
-            FlyoutAnimPhase::Opening => {
-                let elapsed = self
-                    .started_at
-                    .map(|s| now.saturating_duration_since(s))
-                    .unwrap_or(self.open_duration);
-                let total = self.open_duration.as_secs_f32().max(0.001);
-                let raw_t = (elapsed.as_secs_f32() / total).clamp(0.0, 1.0);
-                let e = ease_out_cubic(raw_t);
-                if raw_t >= 1.0 {
-                    self.phase = FlyoutAnimPhase::Open;
-                    self.started_at = None;
-                }
-                FlyoutAnimSample {
-                    opacity: e,
-                    scale: 0.95 + 0.05 * e,
-                    slide_y_px: (1.0 - e) * 14.0 * scale_dpi * dir,
-                    finished_closing: false,
-                }
-            }
-            FlyoutAnimPhase::Closing => {
-                let elapsed = self
-                    .started_at
-                    .map(|s| now.saturating_duration_since(s))
-                    .unwrap_or(self.close_duration);
-                let total = self.close_duration.as_secs_f32().max(0.001);
-                let raw_t = (elapsed.as_secs_f32() / total).clamp(0.0, 1.0);
-                let e = ease_in_cubic(raw_t);
-                let finished = raw_t >= 1.0;
-                if finished {
-                    self.phase = FlyoutAnimPhase::Hidden;
-                    self.started_at = None;
-                }
-                FlyoutAnimSample {
-                    opacity: 1.0 - e,
-                    scale: 1.0 - 0.04 * e,
-                    slide_y_px: e * 10.0 * scale_dpi * dir,
-                    finished_closing: finished,
-                }
-            }
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -922,40 +747,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn flyout_animation_eases_open_and_close() {
-        let rect = Rect { left: 100, top: 500, right: 460, bottom: 940 };
-        let t0 = Instant::now();
-        let mut anim = FlyoutAnimation::default();
-
-        anim.start_open(rect, true, t0);
-        let s0 = anim.sample(t0, 1.0);
-        assert_eq!(s0.opacity, 0.0);
-        assert!((s0.scale - 0.95).abs() < 1e-4);
-        assert!(s0.slide_y_px > 13.0);
-
-        let mid = anim.sample(t0 + Duration::from_millis(105), 1.0);
-        assert!(mid.opacity > 0.5 && mid.opacity < 1.0);
-        assert!(mid.scale > 0.97 && mid.scale < 1.0);
-
-        let done_open = anim.sample(t0 + Duration::from_millis(250), 1.0);
-        assert_eq!(done_open.opacity, 1.0);
-        assert_eq!(done_open.scale, 1.0);
-        assert_eq!(done_open.slide_y_px, 0.0);
-        assert!(!anim.is_animating());
-
-        // Close animation
-        let tc = t0 + Duration::from_millis(500);
-        anim.start_close(tc);
-        let cmid = anim.sample(tc + Duration::from_millis(70), 1.0);
-        assert!(cmid.opacity > 0.0 && cmid.opacity < 1.0);
-        assert!(!cmid.finished_closing);
-
-        let cdone = anim.sample(tc + Duration::from_millis(200), 1.0);
-        assert!(cdone.finished_closing);
-        assert_eq!(anim.phase, FlyoutAnimPhase::Hidden);
-    }
-
-    #[test]
     fn lyric_transition_slides_outgoing_up_and_resets_on_track_change() {
         let t0 = Instant::now();
         let mut tr = LyricLineTransition::default();
@@ -996,7 +787,7 @@ mod tests {
         let in_c = cubic_ease_in_coeffs(1.0, 0.0, dur);
         assert!((eval(in_c, 0.0) - 1.0).abs() < 1e-5);
         assert!((eval(in_c, dur) - 0.0).abs() < 1e-5);
-        let expected_mid_in = 1.0 - ease_in_cubic(0.5);
+        let expected_mid_in = 1.0 - 0.5f32.powi(3);
         assert!((eval(in_c, dur * 0.5) - expected_mid_in).abs() < 1e-5);
     }
 
@@ -1108,7 +899,7 @@ mod tests {
     fn stagger_wave_delays_items_and_finishes() {
         let mut wave = StaggerWave::new(0.04, SpringConfig::gentle());
         let t0 = Instant::now();
-        wave.trigger(t0);
+        wave.started_at = Some(t0);
         assert!(wave.is_animating(4, t0));
 
         let (p0, a0) = wave.sample(0, t0 + Duration::from_millis(30));
@@ -1166,25 +957,5 @@ mod tests {
             (end_x - 1.0).abs() < 0.015,
             "expected popup spring settled near 1.0 at 0.54s, got {end_x}"
         );
-    }
-
-    #[test]
-    fn manim_rate_functions_and_ola_retarget_behave_smoothly() {
-        assert_eq!(smooth_step(-0.5), 0.0);
-        assert_eq!(smooth_step(0.0), 0.0);
-        assert!((smooth_step(0.5) - 0.5).abs() < 1e-5);
-        assert_eq!(smooth_step(1.0), 1.0);
-        assert_eq!(smooth_step(1.5), 1.0);
-
-        assert_eq!(there_and_back(0.0), 0.0);
-        assert!((there_and_back(0.5) - 1.0).abs() < 1e-5);
-        assert_eq!(there_and_back(1.0), 0.0);
-
-        let mut sp = SpringValue::new(0.0, SpringConfig::snappy());
-        sp.retarget_with_impulse(1.0, 2.0);
-        assert_eq!(sp.target, 1.0);
-        assert!((sp.velocity - 2.0).abs() < 1e-5);
-        sp.step(0.016);
-        assert!(sp.value > 0.0);
     }
 }

@@ -2,9 +2,10 @@
 /target/
 **/*.rs.bk
 
-# Settings UI dependencies and build output
-settings-ui/node_modules/
-settings-ui/dist/
+# Native WinUI 3 Settings build output
+settings-winui/bin/
+settings-winui/obj/
+settings-winui/publish/
 
 # Local installer output and logs
 /dist/

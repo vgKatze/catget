@@ -80,7 +80,6 @@ pub enum TaskbarAlignment {
 }
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub struct TaskbarSnapshot {
     pub hwnd_raw: isize,
     pub taskbar_rect: Rect,
@@ -91,8 +90,6 @@ pub struct TaskbarSnapshot {
     pub is_auto_hidden: bool,
     pub is_fullscreen: bool,
     pub free_gaps: Vec<HorizontalSpan>,
-    pub occupied_count: usize,
-    pub used_fallback: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -990,26 +987,7 @@ pub fn inspect_single_taskbar_hwnd(
         is_auto_hidden,
         is_fullscreen,
         free_gaps,
-        occupied_count: occupied.len(),
-        used_fallback,
     })
-}
-
-#[allow(dead_code)]
-pub fn inspect_target_taskbar(
-    uia: Option<&IUIAutomation>,
-    own_hwnds: &[isize],
-    monitor_selector: &str,
-    last_uia_free_gaps: &mut Option<Vec<HorizontalSpan>>,
-) -> Option<TaskbarSnapshot> {
-    let (tb_hwnd, is_primary) = select_taskbar_hwnd(monitor_selector)?;
-    let mut map = HashMap::new();
-    if let Some(prev) = last_uia_free_gaps.take() {
-        map.insert(tb_hwnd.0 as isize, prev);
-    }
-    let res = inspect_single_taskbar_hwnd(uia, tb_hwnd, is_primary, own_hwnds, &mut map);
-    *last_uia_free_gaps = map.remove(&(tb_hwnd.0 as isize));
-    res
 }
 
 fn collect_occupied_via_uia(
@@ -1326,32 +1304,6 @@ fn get_process_basename_lower(pid: u32) -> String {
         .to_ascii_lowercase()
 }
 
-#[allow(dead_code)]
-pub fn inspect_foreground_surface_kind(tb_hwnd: HWND, own_hwnds: &[isize]) -> ShellSurfaceKind {
-    let fg = unsafe { GetForegroundWindow() };
-    if fg.0.is_null() || own_hwnds.contains(&(fg.0 as isize)) {
-        return ShellSurfaceKind::None;
-    }
-    let mut cls_buf = [0u16; 128];
-    let len = unsafe { GetClassNameW(fg, &mut cls_buf) };
-    let cls = if len > 0 {
-        String::from_utf16_lossy(&cls_buf[..len as usize])
-    } else {
-        String::new()
-    };
-    let mut fg_pid: u32 = 0;
-    let mut tb_pid: u32 = 0;
-    unsafe {
-        GetWindowThreadProcessId(fg, Some(&mut fg_pid));
-        if !tb_hwnd.0.is_null() {
-            GetWindowThreadProcessId(tb_hwnd, Some(&mut tb_pid));
-        }
-    }
-    let is_explorer_pid = tb_pid != 0 && fg_pid == tb_pid;
-    let exe_lower = get_process_basename_lower(fg_pid);
-    classify_shell_surface(&cls, &exe_lower, is_explorer_pid)
-}
-
 pub fn is_fullscreen_on_monitor(
     tb_hwnd: HWND,
     monitor_rect: Rect,
@@ -1452,8 +1404,6 @@ mod tests {
             is_auto_hidden: false,
             is_fullscreen: false,
             free_gaps,
-            occupied_count: 5,
-            used_fallback: false,
         }
     }
 
@@ -1697,8 +1647,6 @@ mod tests {
             auto_hide_enabled: false,
             is_auto_hidden: false,
             is_fullscreen: false,
-            occupied_count: 10,
-            used_fallback: false,
             free_gaps: vec![
                 HorizontalSpan::new(6, 700),
                 HorizontalSpan::new(1100, 1650),
@@ -1756,8 +1704,6 @@ mod tests {
             auto_hide_enabled: false,
             is_auto_hidden: false,
             is_fullscreen: false,
-            occupied_count: 10,
-            used_fallback: false,
             free_gaps: vec![
                 HorizontalSpan::new(6, 700),
                 HorizontalSpan::new(1100, 1650),
